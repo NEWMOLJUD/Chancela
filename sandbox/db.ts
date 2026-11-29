@@ -109,6 +109,21 @@ const MIGRATIONS = [
   // The shared cookie for the apps under the same parent domain was removed:
   // its tokens were the rows without an app. Nothing accepts them any more.
   "DELETE FROM session_tokens WHERE app_id IS NULL",
+  // Personal API tokens: a person creates one for one app, to use that app
+  // without a browser. Off for every app until an administrator allows it.
+  "ALTER TABLE apps ADD COLUMN allow_tokens INTEGER NOT NULL DEFAULT 0",
+  `CREATE TABLE api_tokens (
+    id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    prefix TEXT NOT NULL,
+    email TEXT NOT NULL,
+    app_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    last_used_at INTEGER
+  )`,
+  "CREATE INDEX api_tokens_by_email ON api_tokens (email)",
 ];
 
 /** The one database of Chancela. */

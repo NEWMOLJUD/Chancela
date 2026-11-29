@@ -14,6 +14,7 @@ import { clientAddress, cookie, isOwnRequest, redirect, withSecurityHeaders } fr
 import { clearSessionCookie, endSession, expiredSessionsStatement, viewerOf } from "./sessions.ts";
 import { clearReturnCookie, ssoCleanupStatements, startAppLogin } from "./sso.ts";
 import { cleanupStatement } from "./throttle.ts";
+import { expiredTokensStatement, registerTokens } from "./tokens.ts";
 import { loadUser } from "./users.ts";
 
 // Chancela: the user directory of an organization. People are identified by
@@ -54,7 +55,8 @@ export default function main({ server, databases, secrets, http, cron }: Deps) {
     const viewer = await viewerOf(db(), request, rootEmail());
     if (!viewer) return redirect("/login");
     const { props, schema } = await loadUser(db(), viewer.email);
-    return profilePage(frame(request), viewer, [...schema.values()], props);
+    const [offered] = await db().query<{ offered: number }>("SELECT COUNT(*) AS offered FROM apps WHERE allow_tokens = 1");
+    return profilePage(frame(request), viewer, [...schema.values()], props, offered.offered > 0);
   });
 
   // The person's own photo, copied from their Google account at sign-in.
@@ -101,6 +103,7 @@ export default function main({ server, databases, secrets, http, cron }: Deps) {
   // ---- The panel's routes and the apps' API -------------------------------------
 
   registerAdmin(route, db, rootEmail);
+  registerTokens(route, db, rootEmail);
   registerApi(route, db, rootEmail);
   route("*", "/api/*", () => Response.json({ error: { code: "not_found", message: "This route does not exist." } }, { status: 404 }));
 
@@ -109,6 +112,6 @@ export default function main({ server, databases, secrets, http, cron }: Deps) {
   // ---- Housekeeping -------------------------------------------------------------
 
   cron.schedule("0 3 * * *", async (time) => {
-    await db().batch([expiredSessionsStatement(time.getTime()), ...ssoCleanupStatements(time.getTime()), cleanupStatement(time.getTime())]);
+    await db().batch([expiredSessionsStatement(time.getTime()), ...ssoCleanupStatements(time.getTime()), expiredTokensStatement(time.getTime()), cleanupStatement(time.getTime())]);
   });
 }

@@ -9,11 +9,11 @@ import { hit, KEY_LIMIT, KEY_WINDOW, peekStatement } from "./throttle.ts";
 
 export type AppRow = {
   id: string; name: string; key_hash: string | null; key_prefix: string | null;
-  can_list: number; can_create: number; can_deactivate: number; can_delete: number;
+  can_list: number; can_create: number; can_deactivate: number; can_delete: number; allow_tokens: number;
   created_at: number; rotated_at: number | null;
 };
 
-export const APP_COLUMNS = "id, name, key_hash, key_prefix, can_list, can_create, can_deactivate, can_delete, created_at, rotated_at";
+export const APP_COLUMNS = "id, name, key_hash, key_prefix, can_list, can_create, can_deactivate, can_delete, allow_tokens, created_at, rotated_at";
 
 export type Permission = { read: boolean; write: boolean };
 export type Permissions = Map<string, Permission>;

@@ -2,6 +2,7 @@ import { AUTH_TYPE, FIRST_ROOT_EMAIL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ty
 import { SCOPES, type LoginError } from "./google.ts";
 import { embed, escape, page } from "./html.ts";
 import { TEXTS, type Language, type Translate } from "./i18n.ts";
+import type { Texts } from "./i18n/en.ts";
 import { label } from "./label.ts";
 import type { KeyDef } from "./schema.ts";
 import type { Viewer } from "./sessions.ts";
@@ -70,8 +71,17 @@ function shown(value: unknown): string {
   return String(value);
 }
 
-/** The person's own profile: read only: the photo of their Google account and the props marked as visible to them. */
-export function profilePage(frame: Frame, viewer: Viewer, keys: KeyDef[], props: Record<string, unknown>): Response {
+/** Only the texts `assets/tokens.js` shows, so the profile page does not carry the whole panel's. */
+function tokenTexts(language: Language): Partial<Texts> {
+  return Object.fromEntries(Object.entries(TEXTS[language]).filter(([key]) => /^(tokens|error|common)\./.test(key)));
+}
+
+/**
+ * The person's own profile: the photo of their Google account and the props
+ * marked as visible to them, read only; and, when some app accepts them, their
+ * API tokens (`assets/tokens.js` draws that part).
+ */
+export function profilePage(frame: Frame, viewer: Viewer, keys: KeyDef[], props: Record<string, unknown>, tokensOffered = false): Response {
   const { t } = frame;
   const { photoAt } = viewer;
   const yesNo = (value: unknown) => (typeof value === "boolean" ? t(value ? "common.yes" : "common.no") : shown(value));
@@ -79,7 +89,7 @@ export function profilePage(frame: Frame, viewer: Viewer, keys: KeyDef[], props:
     .filter((def) => def.selfVisible && def.key in props)
     .map((def) => `<tr><th scope="row"><code>${escape(def.key)}</code>${def.description ? `<small>${escape(def.description)}</small>` : ""}</th><td>${escape(yesNo(props[def.key]))}</td></tr>`);
   return page({
-    ...frame, viewer, title: t("me.title"), scripts: ["/assets/session.js"],
+    ...frame, viewer, title: t("me.title"), scripts: ["/assets/session.js", ...(tokensOffered ? ["/assets/tokens.js"] : [])],
     body: `<section class="card narrow">
 <h1>${escape(t("me.title"))}</h1>
 <div class="photo">
@@ -95,7 +105,10 @@ ${photoAt === null
 <h2>${escape(t("me.props"))}</h2>
 ${rows.length ? `<table class="plain">${rows.join("")}</table>` : `<p class="muted">${escape(t("me.no_props"))}</p>`}
 ${viewer.role === "user" ? "" : `<p><a class="button" href="/admin/">${escape(t("me.open_admin"))}</a></p>`}
-</section>`,
+</section>${tokensOffered ? `
+<section class="card narrow" id="tokens"><h2>${escape(t("tokens.title"))}</h2><p class="muted">${escape(t("common.loading"))}</p></section>
+<script type="application/json" id="texts">${embed(tokenTexts(frame.language))}</script>
+<script type="application/json" id="boot">${embed({ lang: frame.language })}</script>` : ""}`,
   });
 }
 

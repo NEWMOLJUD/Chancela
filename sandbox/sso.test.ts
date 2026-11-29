@@ -1,13 +1,10 @@
-import { DatabaseSync } from "node:sqlite";
-import type { Database, Databases, SqlParam } from "../deps/databases.ts";
 import type { Http } from "../deps/http.ts";
 import type { Tests } from "../deps/testing.ts";
 import type { AppRow } from "./apps.ts";
-import { openDb } from "./db.ts";
 import { finishGoogle } from "./google.ts";
 import { endSession } from "./sessions.ts";
 import { allowedReturn, checkSession, parseOrigin, returnPath } from "./sso.ts";
-import { api, appLogin, basicSchema, CLIENT_ID, makeApp, ownOrigin, panel, ROOT, rootSession, scenario, signIn } from "./testkit.ts";
+import { api, appLogin, basicSchema, CLIENT_ID, makeApp, memoryDb, ownOrigin, panel, ROOT, rootSession, scenario, signIn } from "./testkit.ts";
 
 const PORTAL = "https://portal.example.com";
 const check = (app: Parameters<typeof api>[0], credential: string, body: unknown) => api(app, credential, "POST", "/sessions/resolve", body);
@@ -17,19 +14,6 @@ const signedOut = (body: any, origin: string, appId: string, front: string) => {
   const login = new URL(body.next);
   return [login.origin, login.pathname, login.searchParams.get("app"), login.searchParams.get("return")].join(" ") === [origin, "/auth/app/start", appId, front].join(" ");
 };
-
-/** Chancela's database in memory, to follow `checkSession` on its own. */
-function memoryDb(): Database {
-  const sqlite = new DatabaseSync(":memory:");
-  const run = (sql: string, params: SqlParam[]) =>
-    sqlite.prepare(sql).all(...params.map((value) => (typeof value === "boolean" ? Number(value) : value))) as Record<string, never>[];
-  const db: Database = {
-    query: async (sql: string, ...params: SqlParam[]) => run(sql, params) as never,
-    batch: async (statements) => statements.map(([sql, ...params]) => run(sql, params)),
-  };
-  const databases: Databases = { open: (_id, migrations) => { for (const migration of migrations) sqlite.exec(migration); return db; } };
-  return openDb(databases);
-}
 
 export default function (tests: Tests) {
   const { test, assert } = tests;

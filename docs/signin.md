@@ -89,3 +89,4 @@ These come from Chancela's sign-in route and mean the app sent something wrong. 
 - **Your app still needs its own protection against forged requests (CSRF)** for what people do in it. Chancela only tells you who they are.
 - A `401` from `sessions/resolve` means your **credential** is wrong, never the person's token. A bad token is an ordinary `200` with `valid: false`. A deactivated user answers the same as a signed-out one.
 - `sessions/check` is the first name of this route and still works, with the same answer.
+- **Scripts and agents have no browser.** If your app should also answer them, let people create personal API tokens for it in Chancela and check each one with `POST /tokens/resolve`. See [api.md](api.md#post-tokensresolve).

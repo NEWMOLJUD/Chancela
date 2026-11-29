@@ -1,4 +1,7 @@
+import { DatabaseSync } from "node:sqlite";
+import type { Database, Databases, SqlParam } from "../deps/databases.ts";
 import type { App, Tests } from "../deps/testing.ts";
+import { openDb } from "./db.ts";
 
 // Shared by the test files: made-up settings, a simulated Google, and short
 // ways to sign in and to call the panel and the apps' API.
@@ -129,4 +132,17 @@ export async function basicSchema(app: App, cookie: string) {
     const made = await panel(app, cookie, "POST", "/api/admin/schema", key);
     if (made.status !== 201) throw new Error(`could not create ${key.key}: ${JSON.stringify(made.body)}`);
   }
+}
+
+/** Chancela's database in memory, to follow one function on its own. */
+export function memoryDb(): Database {
+  const sqlite = new DatabaseSync(":memory:");
+  const run = (sql: string, params: SqlParam[]) =>
+    sqlite.prepare(sql).all(...params.map((value) => (typeof value === "boolean" ? Number(value) : value))) as Record<string, never>[];
+  const db: Database = {
+    query: async (sql: string, ...params: SqlParam[]) => run(sql, params) as never,
+    batch: async (statements) => statements.map(([sql, ...params]) => run(sql, params)),
+  };
+  const databases: Databases = { open: (_id, migrations) => { for (const migration of migrations) sqlite.exec(migration); return db; } };
+  return openDb(databases);
 }

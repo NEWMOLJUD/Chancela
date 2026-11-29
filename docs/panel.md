@@ -49,7 +49,7 @@ Each user is an e-mail. The e-mail is case-insensitive and is the user's id ever
 - **Release the Google account**: the first time an e-mail signs in, Chancela remembers which Google account used it. The same e-mail arriving from another Google account is refused until an administrator releases it here. This protects against an e-mail that was reassigned to someone else.
 - **Convert a stale root**: after `CHANCELA_FIRST_ROOT_EMAIL` changes, the old root appears as "no longer authorized by the environment". Converting turns it into an ordinary user; you can then promote it if it should stay an administrator.
 
-A common user who signs in sees only **My profile**: their e-mail, their role and the props marked "visible to the user", read only.
+A common user who signs in sees only **My profile**: their e-mail, their role and the props marked "visible to the user", read only; and **API tokens**, when some app accepts them (see below).
 
 ## 3. Apps: register a system
 
@@ -72,7 +72,9 @@ An **app** is one of your systems. It gets a **credential** (a secret it sends w
 
 4. **Sign-in for this app** (optional). If the app will let Chancela sign its users in, list the app's **sites**, one per line, as `https://app.example.org` (up to 10; plain `http://` only for `localhost`). People are only ever sent back to these. Once saved, the panel shows a **sign-in** badge next to the app and, under **Code for the app**, the lines the developer pastes into the app's backend. How it works is in [signin.md](signin.md).
 
-5. Give the developer the credential, the app's address in Chancela and a link to [api.md](api.md).
+5. **Personal API tokens** (optional). Tick *Allow personal API tokens for this app* if people should be able to use the app without a browser, from a script or an agent. Each person then finds **API tokens** in their own profile, where they create a token for this app (a name, and a validity of up to 365 days), see the ones they have and revoke them. The app sees a token as that person, with the same props. A token is shown once, works for this app alone, and stops working when it expires, when its owner revokes it, when the person is deactivated or deleted, or when you untick this box (which revokes every token made for the app). Creating and revoking are recorded in the audit log.
+
+6. Give the developer the credential, the app's address in Chancela and a link to [api.md](api.md).
 
 Later: **Rotate credential** issues a new one and the old one stops working at once. **Revoke** leaves the app with none. **Delete app** removes it, its permissions, its sites and every sign-in it was given.
 

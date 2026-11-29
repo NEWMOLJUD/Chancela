@@ -5,6 +5,7 @@ import { auditStatement, type Actor } from "./audit.ts";
 import { defaultProps, planProps, propsStatements, type PropsError } from "./schema.ts";
 import { clientAddress, isObject, normalizeEmail, readObject } from "./security.ts";
 import { appCookie, checkSession, loginUrl, returnFor } from "./sso.ts";
+import { checkApiToken, TOKEN_PATTERN } from "./tokens.ts";
 import { DELETE_LIMIT, DELETE_WINDOW, hit, unhit } from "./throttle.ts";
 import {
   createUserStatements, deleteUserStatements, isProtected, loadUser, propsFromRows, setActiveStatements,
@@ -179,5 +180,16 @@ export function registerApi(route: Route, db: () => Database, rootEmail: () => s
   route("POST", "/api/v1/sessions/resolve", resolve);
   // The first name of the route, kept so apps that already use it go on working.
   route("POST", "/api/v1/sessions/check", resolve);
+
+  // Who holds a personal API token made for this app: what the app asks when a
+  // request arrives with a token instead of a browser cookie. Apart from
+  // `sessions/resolve` on purpose: an API token never works as a sign-in cookie.
+  route("POST", "/api/v1/tokens/resolve", api(null, "", async ({ app, permissions }, request) => {
+    const body = await readObject(request);
+    if (!body) return apiError(400, "invalid_body", "Send a JSON object like { \"token\": \"cht_…\" }.");
+    const token = typeof body.token === "string" && TOKEN_PATTERN.test(body.token) ? body.token : null;
+    const found = token ? await checkApiToken(db(), token, app, permissions, rootEmail()) : null;
+    return Response.json(found ? { valid: true, ...found } : { valid: false });
+  }));
 
 }

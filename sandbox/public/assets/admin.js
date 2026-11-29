@@ -328,7 +328,8 @@ async function showApps() {
         h("td", {}, app.hasCredential ? h("code", {}, `${app.keyPrefix}…`) : badge(t("apps.no_credential"), "warn")),
         h("td", {}, POWERS.filter((power) => app.powers[power]).map((power) => badge(t(`apps.power.${power}`), power === "delete" ? "danger" : "")),
           ` ${t("apps.keys_count", { count: Object.keys(app.permissions).length })}`,
-          app.origins.length ? [" ", badge(t("apps.badge.signin"))] : null),
+          app.origins.length ? [" ", badge(t("apps.badge.signin"))] : null,
+          app.allowTokens ? [" ", badge(t("apps.badge.tokens"))] : null),
         h("td", { class: "actions" }, button(t("common.edit"), () => editApp(app, data.sso)))))
         : h("tr", {}, h("td", { colSpan: 4, class: "muted" }, t("apps.none"))))));
 }
@@ -351,6 +352,7 @@ async function editApp(app, sso) {
   const message = h("div");
   const name = h("input", { type: "text", required: true, maxLength: 60, value: app.name });
   const powers = Object.fromEntries(POWERS.map((power) => [power, h("input", { type: "checkbox", checked: app.powers[power] })]));
+  const allowTokens = h("input", { type: "checkbox", checked: app.allowTokens });
   const origins = h("textarea", { rows: 3, value: app.origins.join("\n"), placeholder: "https://app.example.org", spellcheck: false });
   const code = snippet(sso);
   const writeWarning = notice(t("apps.write_warning"), "warn");
@@ -381,6 +383,7 @@ async function editApp(app, sso) {
       powers: Object.fromEntries(POWERS.map((power) => [power, powers[power].checked])),
       permissions: Object.fromEntries(boxes.map((box) => [box.key, { read: box.read.checked, write: box.write.checked }])),
       origins: origins.value.split("\n").map((line) => line.trim()).filter(Boolean),
+      allowTokens: allowTokens.checked,
     });
     result.ok ? show() : message.replaceChildren(notice(problem(result.data)));
   };
@@ -407,6 +410,8 @@ async function editApp(app, sso) {
       h("h3", {}, t("apps.signin")),
       h("p", { class: "muted" }, t("apps.signin_hint")),
       field(t("apps.origins"), origins, t("apps.origins_hint")),
+      h("h3", {}, t("apps.tokens")),
+      check(t("apps.tokens_allow"), allowTokens, t("apps.tokens_hint")),
       h("div", { class: "buttons" }, h("button", { type: "submit", class: "primary" }, t("common.save")))),
     h("section", { class: "card" },
       h("h3", {}, t("apps.snippet")),
@@ -424,7 +429,7 @@ async function editApp(app, sso) {
 
 // ---- Audit log --------------------------------------------------------------
 
-const ACTIONS = ["login", "user", "root", "schema", "app"];
+const ACTIONS = ["login", "user", "root", "schema", "app", "token"];
 
 async function showAudit() {
   const actor = h("input", { type: "search", placeholder: t("audit.actor") , "aria-label": t("audit.actor") });

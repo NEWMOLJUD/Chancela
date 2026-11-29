@@ -55,20 +55,21 @@ export function createUserStatements(email: string, isAdmin: boolean, props: Rec
   ];
 }
 
-/** Deactivating is reversible and keeps the props; it also ends the person's sessions. */
+/** Deactivating is reversible and keeps the props; it also ends the person's sessions and revokes their API tokens. */
 export function setActiveStatements(email: string, active: boolean): Statement[] {
   return [
     ["UPDATE users SET active = ?, updated_at = ? WHERE email = ?", active, Date.now(), email],
-    ...(active ? [] : [["DELETE FROM sessions WHERE email = ?", email] as Statement]),
+    ...(active ? [] : [["DELETE FROM sessions WHERE email = ?", email], ["DELETE FROM api_tokens WHERE email = ?", email]] as Statement[]),
   ];
 }
 
-/** Deleting is final: the user, their props, their photo and their sessions. */
+/** Deleting is final: the user, their props, their photo, their sessions and their API tokens. */
 export function deleteUserStatements(email: string): Statement[] {
   return [
     ["DELETE FROM user_props WHERE email = ?", email],
     ["DELETE FROM user_photos WHERE email = ?", email],
     ["DELETE FROM sessions WHERE email = ?", email],
+    ["DELETE FROM api_tokens WHERE email = ?", email],
     ["DELETE FROM users WHERE email = ?", email],
   ];
 }

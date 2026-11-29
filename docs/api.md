@@ -45,6 +45,7 @@ The e-mail is the id of a user. It is case-insensitive; encode it in the address
 | Route | Does | Needs |
 |---|---|---|
 | `POST /sessions/resolve` | Says who is signed in, or where to send them to sign in. | a valid credential |
+| `POST /tokens/resolve` | Says who holds a personal API token made for your app. | a valid credential, and "personal API tokens" on |
 | `GET /users/:email` | The user, with the props you can read. | a valid credential |
 | `PATCH /users/:email` | Changes the props you send. | write on each key sent |
 | `GET /users` | The users, in pages. | "list users" |
@@ -103,6 +104,24 @@ You can fill only the keys you can write; the others get the default of the sche
 ### `POST /users/:email/deactivate` and `DELETE /users/:email`
 
 Deactivating keeps the props and can be undone by an administrator. Removing is **final**: there is no backup. Prefer deactivating. An app can remove at most 30 users per hour (`429 delete_limit` after that). Administrators of Chancela cannot be deactivated or removed by apps (`403 user_protected`).
+
+### `POST /tokens/resolve`
+
+For apps that also answer scripts and agents, which have no browser to sign in with. When the administrator allows **personal API tokens** for your app, each person can create tokens for it in their own Chancela profile (`/me`). A token looks like `cht_…`. The person sends it to **your app**, the usual way being `Authorization: Bearer cht_…`, and your app asks Chancela who holds it:
+
+```bash
+curl -X POST https://chancela.example.org/api/v1/tokens/resolve \
+  -H "Authorization: Bearer $CHANCELA_KEY" -H "Content-Type: application/json" \
+  -d '{ "token": "cht_…" }'
+```
+
+```json
+{ "valid": true, "email": "ana@example.org", "expires_at": 1764460800000, "props": { "role": "user" } }
+```
+
+Anything that opens nothing answers `200` with `{ "valid": false }`: an unknown, expired or revoked token, one made for another app, a deactivated person, or an app where tokens were switched off. As with `sessions/resolve`, a `401` is always about your credential, and you should ask on every request: the answer is only true at the moment you ask.
+
+A token is valid for 1 to 365 days (90 unless the person chose otherwise) and each person can hold 10 per app. It never works as a sign-in: `sessions/resolve` does not accept it. Your own credential (`chk_…`) and people's tokens (`cht_…`) are different things: never accept a `chk_` from outside, and never send a `cht_` anywhere but this route.
 
 ## Errors
 

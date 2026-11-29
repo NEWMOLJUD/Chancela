@@ -174,6 +174,7 @@ export function registerAdmin(route: Route, db: () => Database, rootEmail: () =>
   const appView = (app: AppRow, permissions: unknown[], origins: string[]) => ({
     id: app.id, name: app.name, keyPrefix: app.key_prefix, hasCredential: app.key_hash !== null,
     powers: { list: app.can_list === 1, create: app.can_create === 1, deactivate: app.can_deactivate === 1, delete: app.can_delete === 1 },
+    allowTokens: app.allow_tokens === 1,
     permissions: Object.fromEntries(permissionsFromRows(permissions)), createdAt: app.created_at, rotatedAt: app.rotated_at,
     origins,
   });
@@ -241,6 +242,12 @@ export function registerAdmin(route: Route, db: () => Database, rootEmail: () =>
         wanted.list, wanted.create, wanted.deactivate, wanted.delete, app.id]);
       detail.powers = wanted;
     }
+    if (typeof body.allowTokens === "boolean" && body.allowTokens !== (app.allow_tokens === 1)) {
+      // Switching it off also revokes the tokens people already made for this app.
+      statements.push(["UPDATE apps SET allow_tokens = ? WHERE id = ?", body.allowTokens, app.id]);
+      if (!body.allowTokens) statements.push(["DELETE FROM api_tokens WHERE app_id = ?", app.id]);
+      detail.allowTokens = body.allowTokens;
+    }
     if (isObject(body.permissions)) {
       const granted: Record<string, { read: boolean; write: boolean }> = {};
       statements.push(["DELETE FROM app_permissions WHERE app_id = ?", app.id]);
@@ -307,6 +314,7 @@ export function registerAdmin(route: Route, db: () => Database, rootEmail: () =>
       ["DELETE FROM app_origins WHERE app_id = ?", app.id],
       ["DELETE FROM session_tokens WHERE app_id = ?", app.id],
       ["DELETE FROM login_codes WHERE app_id = ?", app.id],
+      ["DELETE FROM api_tokens WHERE app_id = ?", app.id],
       ["DELETE FROM apps WHERE id = ?", app.id],
       auditStatement(actor, "app.deleted", app.name),
     ]);
