@@ -4,6 +4,7 @@ import { auditStatement, recordAudit, type Actor } from "./audit.ts";
 import type { Config } from "./config.ts";
 import type { Statement } from "./db.ts";
 import { base64Url, clientAddress, cookie, normalizeEmail, randomToken, readCookie, redirect, sha256 } from "./security.ts";
+import { googlePhotoStatements } from "./photos.ts";
 import { newSession } from "./sessions.ts";
 import { rootState, USER_COLUMNS, type UserRow } from "./users.ts";
 
@@ -12,8 +13,8 @@ import { rootState, USER_COLUMNS, type UserRow } from "./users.ts";
 
 const OAUTH_COOKIE = "__Host-chancela_oauth";
 const AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
-/** The scopes asked of Google: only who the person is. */
-export const SCOPES = "openid email";
+/** The scopes asked of Google: who the person is and, with `profile`, the photo of their account. */
+export const SCOPES = "openid email profile";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const ISSUERS = ["https://accounts.google.com", "accounts.google.com"];
 
@@ -44,7 +45,7 @@ export async function startGoogle(request: Request, config: Config): Promise<Res
   return redirect(url.href, [cookie(OAUTH_COOKIE, `${state}.${nonce}.${verifier}`, 600)]);
 }
 
-type Claims = { iss?: unknown; aud?: unknown; exp?: unknown; nonce?: unknown; sub?: unknown; email?: unknown; email_verified?: unknown };
+type Claims = { iss?: unknown; aud?: unknown; exp?: unknown; nonce?: unknown; sub?: unknown; email?: unknown; email_verified?: unknown; picture?: unknown };
 
 /** The claims inside an ID token. Its signature is not checked here: see `finishGoogle`. */
 function readClaims(idToken: unknown): Claims | null {
@@ -129,6 +130,9 @@ export async function finishGoogle(request: Request, config: Config, db: Databas
     if (user.google_sub !== null && user.google_sub !== claims.sub) return refuse("account_mismatch", email);
     if (user.google_sub === null) statements.push(["UPDATE users SET google_sub = ? WHERE email = ?", claims.sub, email]);
   }
+
+  // Runs after the statements above, which create the root's row on its first sign-in.
+  statements.push(...await googlePhotoStatements(http, email, claims.picture));
 
   const session = await newSession(email);
   await db.batch([...statements, session.statement, auditStatement(actor, "login.accepted", email)]);

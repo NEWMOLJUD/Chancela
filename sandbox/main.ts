@@ -9,7 +9,7 @@ import { callbackUrl, finishGoogle, startGoogle } from "./google.ts";
 import { isLanguage, LANGUAGE_COOKIE, pickLanguage, translator } from "./i18n.ts";
 import { DEFAULT_LANGUAGE } from "./label.ts";
 import { adminPage, loginPage, notFoundPage, profilePage } from "./pages.ts";
-import { registerOwnPhoto } from "./photos.ts";
+import { photoResponse } from "./photos.ts";
 import { clientAddress, cookie, isOwnRequest, redirect, withSecurityHeaders } from "./security.ts";
 import { clearSessionCookie, endSession, expiredSessionsStatement, viewerOf } from "./sessions.ts";
 import { cleanupStatement } from "./throttle.ts";
@@ -51,10 +51,16 @@ export default function main({ server, databases, secrets, http, cron }: Deps) {
   route("GET", "/me", async (request) => {
     const viewer = await viewerOf(db(), request, rootEmail());
     if (!viewer) return redirect("/login");
-    const { user, props, schema } = await loadUser(db(), viewer.email);
-    return profilePage(frame(request), viewer, [...schema.values()], props, user?.photo_at ?? null);
+    const { props, schema } = await loadUser(db(), viewer.email);
+    return profilePage(frame(request), viewer, [...schema.values()], props);
   });
-  registerOwnPhoto(route, db, rootEmail);
+
+  // The person's own photo, copied from their Google account at sign-in.
+  route("GET", "/me/photo", async (request) => {
+    const viewer = await viewerOf(db(), request, rootEmail());
+    if (!viewer) return Response.json({ error: "signed_out" }, { status: 401 });
+    return (await photoResponse(db(), viewer.email)) ?? Response.json({ error: "photo_not_found" }, { status: 404 });
+  });
 
   for (const path of ["/admin", "/admin/"]) {
     route("GET", path, async (request) => {

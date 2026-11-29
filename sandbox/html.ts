@@ -27,8 +27,12 @@ export function page(options: PageOptions): Response {
       ? `<strong aria-current="true">${LANGUAGE_NAMES[code]}</strong>`
       : `<a href="/lang/${code}?back=${encodeURIComponent(options.path)}" hreflang="${code}" lang="${code}">${LANGUAGE_NAMES[code]}</a>`,
   ).join(" ");
+  // The person's photo (or their initial) is on every page and leads to the profile.
+  const face = !viewer ? "" : viewer.photoAt === null
+    ? `<span class="avatar small" aria-hidden="true">${escape(viewer.email.slice(0, 1).toUpperCase())}</span>`
+    : `<img class="avatar small" src="/me/photo?v=${viewer.photoAt}" alt="" width="32" height="32">`;
   const account = viewer
-    ? `<span class="who">${escape(viewer.email)}</span> <button type="button" id="logout">${escape(t("nav.logout"))}</button>`
+    ? `<a class="who" href="/me" title="${escape(t("nav.profile"))}">${face}<span>${escape(viewer.email)}</span></a> <button type="button" id="logout">${escape(t("nav.logout"))}</button>`
     : "";
   const html = `<!doctype html>
 <html lang="${language}">

@@ -25,7 +25,8 @@ small { display: block; color: var(--muted); font-weight: normal; }
 .tabs a { padding: .35rem .7rem; border-radius: 6px; text-decoration: none; color: var(--text); }
 .tabs a.current { background: var(--brand); color: var(--brand-contrast); }
 .account { display: flex; align-items: center; gap: .6rem; margin-left: auto; }
-.who { color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+.who { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; text-decoration: none; }
+.who:hover span:last-child { text-decoration: underline; }
 .bottom { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1rem; padding: .8rem 1rem; color: var(--muted); font-size: .9rem; border-top: 1px solid var(--line); }
 .languages { display: flex; gap: .75rem; }
 
@@ -77,9 +78,8 @@ table.plain th { width: 40%; font-weight: 600; }
 .setup code.copy { display: block; margin: .3rem 0; padding: .4rem .5rem; background: var(--page); color: var(--text, inherit); border-radius: 6px; user-select: all; }
 .setup .detail { max-width: none; color: inherit; opacity: .85; }
 .photo { display: flex; align-items: center; gap: 1rem; margin: 1rem 0; }
-.photo .buttons { margin: 0 0 .4rem; }
-.photo .notice { margin: .6rem 0 0; }
 .avatar { flex: none; width: 96px; height: 96px; border-radius: 50%; object-fit: cover; background: var(--page); border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; font-size: 2.2rem; font-weight: 600; color: var(--muted); }
+.avatar.small { width: 32px; height: 32px; font-size: .95rem; }
 .secret { padding: .9rem; background: var(--page); border: 1px dashed var(--line); border-radius: 8px; overflow-x: auto; user-select: all; }
 
 @media (max-width: 640px) {

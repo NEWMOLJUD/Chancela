@@ -2,7 +2,7 @@ import type { Database } from "../deps/databases.ts";
 import type { Handler } from "../deps/server.ts";
 import { APP_COLUMNS, newAppId, newCredential, permissionsFromRows, type AppRow } from "./apps.ts";
 import { auditStatement, listAudit, type Actor } from "./audit.ts";
-import { photoResponse, removePhotoStatements } from "./photos.ts";
+import { photoResponse } from "./photos.ts";
 import { likeText, type Statement } from "./db.ts";
 import {
   createKey, defaultProps, deleteKey, keyImpact, loadSchema, parseDefinition, planProps, propsStatements, updateKey,
@@ -127,16 +127,9 @@ export function registerAdmin(route: Route, db: () => Database, rootEmail: () =>
     return Response.json({ email: user.email });
   }));
 
-  // An administrator sees anyone's photo and may remove it, never replace it.
+  // An administrator sees anyone's photo. It is the one of the person's Google account: nobody changes it here.
   route("GET", "/api/admin/users/:email/photo", admin(async (_call, _request, params) =>
     (await photoResponse(db(), params.email)) ?? fail(404, "photo_not_found")));
-
-  route("DELETE", "/api/admin/users/:email/photo", admin(async ({ actor }, _request, params) => {
-    const { user } = await loadUser(db(), params.email);
-    if (!user) return fail(404, "user_not_found");
-    if (user.photo_at !== null) await db().batch([...removePhotoStatements(user.email), auditStatement(actor, "user.photo_removed", user.email)]);
-    return Response.json({ email: user.email });
-  }));
 
   // ---- Schema ---------------------------------------------------------------
 

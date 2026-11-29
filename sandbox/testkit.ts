@@ -12,17 +12,24 @@ export const SECRETS = {
   CHANCELA_FIRST_ROOT_EMAIL: ROOT,
 };
 
-/** The simulated Google: a test sets the claims the next sign-in will receive. */
-export type Google = { claims: Record<string, unknown>; fail: boolean; calls: Request[] };
+/**
+ * The simulated Google: a test sets the claims the next sign-in will receive
+ * and, in `photo`, what its picture server answers (null: it fails).
+ */
+export type Google = { claims: Record<string, unknown>; fail: boolean; calls: Request[]; photo: Uint8Array | null; photoCalls: string[] };
 
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 
 /** A test whose app has the four settings and whose calls to Google are answered here. */
 export function scenario({ test }: Tests, name: string, run: (app: App, google: Google) => Promise<void>, secrets: Record<string, string> = SECRETS) {
-  const google: Google = { claims: {}, fail: false, calls: [] };
+  const google: Google = { claims: {}, fail: false, calls: [], photo: null, photoCalls: [] };
   test(name, {
     secrets,
     http: (request) => {
+      if (new URL(request.url).hostname.endsWith(".googleusercontent.com")) {
+        google.photoCalls.push(request.url);
+        return google.photo ? new Response(google.photo) : new Response("gone", { status: 404 });
+      }
       google.calls.push(request);
       if (google.fail) return Response.json({ error: "invalid_grant" }, { status: 400 });
       return Response.json({ id_token: `${encode({ alg: "RS256" })}.${encode(google.claims)}.signature` });

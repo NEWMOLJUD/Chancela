@@ -1,22 +1,16 @@
 import type { Database } from "../deps/databases.ts";
-import type { Handler } from "../deps/server.ts";
-import { auditStatement } from "./audit.ts";
+import type { Http } from "../deps/http.ts";
 import type { Statement } from "./db.ts";
-import { clientAddress, isOwnRequest } from "./security.ts";
-import { viewerOf } from "./sessions.ts";
 
-// The profile photo. Each person sets and removes their own on /me; an
-// administrator can see and remove anyone's in the panel. The picture lives in
-// the database (the page shrinks it to a small square before sending), so
-// nothing has to be enabled on the hosting account. `users.photo_at` says
-// whether there is one, without reading the picture itself.
+// The profile photo is the one of the person's Google account: Chancela copies
+// it at every sign-in, and nobody uploads or edits it here. The copy lives in
+// the database, so pages show it from this same site (nothing is loaded from
+// Google while browsing). `users.photo_at` says whether there is one, without
+// reading the picture itself.
 
-/** The page sends about 30 KB; this only stops someone sending a huge file by hand. */
+/** Google sends a few KB; this only refuses an answer that is clearly not a profile photo. */
 export const PHOTO_MAX_BYTES = 512 * 1024;
-
-type Route = (method: "GET" | "PUT" | "DELETE", path: string, handler: Handler) => void;
-
-const fail = (status: number, error: string) => Response.json({ error }, { status });
+const PHOTO_SIZE = 256;
 
 /**
  * The kind of picture, told by its first bytes and never by what the sender
@@ -31,18 +25,40 @@ export function photoType(bytes: Uint8Array): string | null {
   return null;
 }
 
-export function setPhotoStatements(email: string, type: string, data: ArrayBuffer): Statement[] {
-  const now = Date.now();
-  return [
-    ["INSERT INTO user_photos (email, type, data) VALUES (?, ?, ?) ON CONFLICT (email) DO UPDATE SET type = excluded.type, data = excluded.data", email, type, data],
-    ["UPDATE users SET photo_at = ?, updated_at = ? WHERE email = ?", now, now, email],
-  ];
+/**
+ * The address to fetch for the `picture` Google sent, or null. Only HTTPS on
+ * Google's own picture servers is accepted, so a forged value can never make
+ * this server call somewhere else. The size at the end (`=s96-c`) is replaced
+ * by the one we keep.
+ */
+export function googlePhotoUrl(picture: unknown): string | null {
+  if (typeof picture !== "string" || !URL.canParse(picture)) return null;
+  const url = new URL(picture);
+  if (url.protocol !== "https:" || !url.hostname.endsWith(".googleusercontent.com") || url.username || url.port) return null;
+  return url.href.replace(/=s\d+(-c)?$/, `=s${PHOTO_SIZE}-c`);
 }
 
-export function removePhotoStatements(email: string): Statement[] {
+/**
+ * What a sign-in does to the photo: store the one Google has now, or remove
+ * ours when the account has none. If the picture cannot be fetched, nothing
+ * changes (the previous copy stays) and the sign-in goes on.
+ */
+export async function googlePhotoStatements(http: Http, email: string, picture: unknown): Promise<Statement[]> {
+  const now = Date.now();
+  if (picture === undefined || picture === null || picture === "") {
+    return [["DELETE FROM user_photos WHERE email = ?", email], ["UPDATE users SET photo_at = NULL WHERE email = ? AND photo_at IS NOT NULL", email]];
+  }
+  const url = googlePhotoUrl(picture);
+  if (!url) return [];
+  const answer = await http.fetch(url).catch(() => null);
+  if (!answer || !answer.ok) return [];
+  const data = await answer.arrayBuffer().catch(() => null);
+  if (!data || data.byteLength > PHOTO_MAX_BYTES) return [];
+  const type = photoType(new Uint8Array(data));
+  if (!type) return [];
   return [
-    ["DELETE FROM user_photos WHERE email = ?", email],
-    ["UPDATE users SET photo_at = NULL, updated_at = ? WHERE email = ?", Date.now(), email],
+    ["INSERT INTO user_photos (email, type, data) VALUES (?, ?, ?) ON CONFLICT (email) DO UPDATE SET type = excluded.type, data = excluded.data", email, type, data],
+    ["UPDATE users SET photo_at = ? WHERE email = ?", now, email],
   ];
 }
 
@@ -50,41 +66,4 @@ export function removePhotoStatements(email: string): Statement[] {
 export async function photoResponse(db: Database, email: string): Promise<Response | null> {
   const [row] = await db.query<{ type: string; data: ArrayBuffer }>("SELECT type, data FROM user_photos WHERE email = ?", email);
   return row ? new Response(row.data, { headers: { "Content-Type": row.type } }) : null;
-}
-
-/** The routes each person uses for their own photo. */
-export function registerOwnPhoto(route: Route, db: () => Database, rootEmail: () => string | null) {
-  route("GET", "/me/photo", async (request) => {
-    const viewer = await viewerOf(db(), request, rootEmail());
-    if (!viewer) return fail(401, "signed_out");
-    return (await photoResponse(db(), viewer.email)) ?? fail(404, "photo_not_found");
-  });
-
-  // The body is the picture itself, not JSON.
-  route("PUT", "/me/photo", async (request) => {
-    if (!isOwnRequest(request)) return fail(403, "bad_origin");
-    const viewer = await viewerOf(db(), request, rootEmail());
-    if (!viewer) return fail(401, "signed_out");
-    if (Number(request.headers.get("Content-Length")) > PHOTO_MAX_BYTES) return fail(413, "photo_too_large");
-    const data = await request.arrayBuffer();
-    if (data.byteLength > PHOTO_MAX_BYTES) return fail(413, "photo_too_large");
-    const type = photoType(new Uint8Array(data));
-    if (!type) return fail(422, "photo_invalid");
-    await db().batch([
-      ...setPhotoStatements(viewer.email, type, data),
-      auditStatement({ type: "user", id: viewer.email, ip: clientAddress(request) }, "user.photo_changed", viewer.email),
-    ]);
-    return Response.json({ email: viewer.email });
-  });
-
-  route("DELETE", "/me/photo", async (request) => {
-    if (!isOwnRequest(request)) return fail(403, "bad_origin");
-    const viewer = await viewerOf(db(), request, rootEmail());
-    if (!viewer) return fail(401, "signed_out");
-    await db().batch([
-      ...removePhotoStatements(viewer.email),
-      auditStatement({ type: "user", id: viewer.email, ip: clientAddress(request) }, "user.photo_removed", viewer.email),
-    ]);
-    return Response.json({ email: viewer.email });
-  });
 }

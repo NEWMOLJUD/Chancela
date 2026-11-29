@@ -10,7 +10,8 @@ import { rootState } from "./users.ts";
 export const SESSION_COOKIE = "__Host-chancela_session";
 const SESSION_HOURS = 12;
 
-export type Viewer = { email: string; role: "root" | "admin" | "user" };
+/** `photoAt` is when the person last set their photo, or null if they have none. */
+export type Viewer = { email: string; role: "root" | "admin" | "user"; photoAt: number | null };
 
 /** A new session: the statement that stores it and the cookie that carries its token. */
 export async function newSession(email: string): Promise<{ statement: Statement; setCookie: string }> {
@@ -32,16 +33,16 @@ export const clearSessionCookie = () => cookie(SESSION_COOKIE, "", 0);
 export async function viewerOf(db: Database, request: Request, rootEmail: string | null): Promise<Viewer | null> {
   const token = readCookie(request, SESSION_COOKIE);
   if (!token) return null;
-  const [row] = await db.query<{ email: string; is_admin: number; active: number; authorized_by_environment: number }>(
-    `SELECT u.email, u.is_admin, u.active, u.authorized_by_environment
+  const [row] = await db.query<{ email: string; is_admin: number; active: number; authorized_by_environment: number; photo_at: number | null }>(
+    `SELECT u.email, u.is_admin, u.active, u.authorized_by_environment, u.photo_at
      FROM sessions s JOIN users u ON u.email = s.email WHERE s.token_hash = ? AND s.expires_at > ?`,
     await sha256Hex(token), Date.now(),
   );
   if (!row) return null;
   const root = rootState(row, rootEmail);
-  if (root === "current") return { email: row.email, role: "root" };
+  if (root === "current") return { email: row.email, role: "root", photoAt: row.photo_at ?? null };
   if (root === "stale" || row.active !== 1) return null;
-  return { email: row.email, role: row.is_admin === 1 ? "admin" : "user" };
+  return { email: row.email, role: row.is_admin === 1 ? "admin" : "user", photoAt: row.photo_at ?? null };
 }
 
 export async function endSession(db: Database, request: Request): Promise<void> {

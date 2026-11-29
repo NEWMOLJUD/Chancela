@@ -21,7 +21,7 @@ export default function (tests: Tests) {
     const page = await (await app.fetch("/login", { headers: { "Accept-Language": "en" } })).text();
     const callback = /<code class="copy">([^<]+)<\/code>/.exec(page)?.[1] ?? "";
     assert(/^https?:\/\/[^/]+\/auth\/google\/callback$/.test(callback), `the redirect URI is shown whole: ${callback}`);
-    assert(page.includes("<code>openid email</code>"), "the scopes are shown");
+    assert(page.includes("<code>openid email profile</code>"), "the scopes are shown");
     assert(page.includes("Web application") && page.includes("leave blank"), "the client type and the JavaScript origins are explained");
     assert(page.includes("the only one accepted is google"), "an invalid type says what is expected");
     assert(page.includes("expected a single e-mail"), "an invalid root e-mail says what is expected");
@@ -39,7 +39,7 @@ export default function (tests: Tests) {
     assert(!page.includes("/auth/google/callback") && !page.includes("CHANCELA_") && !page.includes("openid"), "nothing of the setup is left");
     const sent = new URL((await app.fetch("/auth/google/start")).headers.get("Location")!).searchParams;
     assert.equal(sent.get("redirect_uri"), `${new URL(sent.get("redirect_uri")!).origin}/auth/google/callback`);
-    assert.equal(sent.get("scope"), "openid email");
+    assert.equal(sent.get("scope"), "openid email profile");
   });
 
   test("the settings are read with clear problems", () => {
@@ -117,7 +117,7 @@ export default function (tests: Tests) {
     assert.equal((await signIn(app, google, ROOT)).location, "/login?error=google", "Google refusing the code");
   });
 
-  scenario(tests, "a registered user signs in and sees only their own profile, read only apart from the photo", async (app, google) => {
+  scenario(tests, "a registered user signs in and sees only their own profile, read only", async (app, google) => {
     const root = await rootSession(app, google);
     await panel(app, root, "POST", "/api/admin/schema", { key: "role", type: "string", required: true, default: "user", selfVisible: true });
     await panel(app, root, "POST", "/api/admin/schema", { key: "internal.note", type: "string" });
@@ -131,7 +131,7 @@ export default function (tests: Tests) {
     const page = await (await app.fetch("/me", { headers: { Cookie: ana.cookie! } })).text();
     assert(page.includes("ana@example.org") && page.includes("role"), "her e-mail and the visible prop");
     assert(!page.includes("internal.note") && !page.includes("hidden from her"), "a prop not marked as visible is not shown");
-    assert(!page.includes("<form") && page.split("<input").length === 2 && page.includes('<input type="file" id="photo-file"'), "nothing to edit but her photo");
+    assert(!page.includes("<form") && !page.includes("<input"), "nothing to edit");
 
     assert.equal((await panel(app, ana.cookie, "GET", "/api/admin/users")).status, 403, "a common user cannot use the panel's routes");
     assert.equal((await panel(app, ana.cookie, "POST", "/api/admin/users", { email: "x@example.org" })).status, 403);
@@ -191,7 +191,7 @@ export default function (tests: Tests) {
 
     const db = { query: async () => [row] } as unknown as Database;
     const request = new Request("https://chancela.test/", { headers: { Cookie: "__Host-chancela_session=token" } });
-    assert.equal(await viewerOf(db, request, "old@example.org"), { email: "old@example.org", role: "root" });
+    assert.equal(await viewerOf(db, request, "old@example.org"), { email: "old@example.org", role: "root", photoAt: null });
     assert.equal(await viewerOf(db, request, "new@example.org"), null, "the variable changed: the old root is signed out");
     assert.equal(await viewerOf(db, request, null), null, "and so is everyone flagged, if the variable is removed");
   });
