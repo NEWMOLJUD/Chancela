@@ -1,0 +1,100 @@
+import type { App, Tests } from "../deps/testing.ts";
+
+// Shared by the test files: made-up settings, a simulated Google, and short
+// ways to sign in and to call the panel and the apps' API.
+
+export const ROOT = "root@example.org";
+export const CLIENT_ID = "test-client-id";
+export const SECRETS = {
+  CHANCELA_INTERNAL_AUTH_TYPE: "google",
+  CHANCELA_GOOGLE_CLIENT_ID: CLIENT_ID,
+  CHANCELA_GOOGLE_CLIENT_SECRET: "test-client-secret",
+  CHANCELA_FIRST_ROOT_EMAIL: ROOT,
+};
+
+/** The simulated Google: a test sets the claims the next sign-in will receive. */
+export type Google = { claims: Record<string, unknown>; fail: boolean; calls: Request[] };
+
+const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+
+/** A test whose app has the four settings and whose calls to Google are answered here. */
+export function scenario({ test }: Tests, name: string, run: (app: App, google: Google) => Promise<void>, secrets: Record<string, string> = SECRETS) {
+  const google: Google = { claims: {}, fail: false, calls: [] };
+  test(name, {
+    secrets,
+    http: (request) => {
+      google.calls.push(request);
+      if (google.fail) return Response.json({ error: "invalid_grant" }, { status: 400 });
+      return Response.json({ id_token: `${encode({ alg: "RS256" })}.${encode(google.claims)}.signature` });
+    },
+  }, (app) => run(app, google));
+}
+
+const cookieOf = (response: Response, name: string) =>
+  response.headers.getSetCookie().map((line) => line.split(";")[0]).find((pair) => pair.startsWith(`${name}=`) && pair.length > name.length + 1) ?? null;
+
+export type SignIn = { cookie: string | null; location: string | null };
+
+/** Goes through both steps of the Google sign-in as `email`. `cookie` is the session, or null if refused. */
+export async function signIn(app: App, google: Google, email: string, claims: Record<string, unknown> = {}): Promise<SignIn> {
+  const start = await app.fetch("/auth/google/start");
+  const authorize = new URL(start.headers.get("Location") ?? "http://missing");
+  const oauth = cookieOf(start, "__Host-chancela_oauth") ?? "";
+  google.claims = {
+    iss: "https://accounts.google.com", aud: CLIENT_ID, exp: Math.floor(Date.now() / 1000) + 300,
+    nonce: authorize.searchParams.get("nonce"), sub: `sub-of-${email}`, email, email_verified: true, ...claims,
+  };
+  const state = "state" in claims ? String(claims.state) : authorize.searchParams.get("state");
+  const end = await app.fetch(`/auth/google/callback?code=test-code&state=${state}`, { headers: { Cookie: oauth } });
+  return { cookie: cookieOf(end, "__Host-chancela_session"), location: end.headers.get("Location") };
+}
+
+export type Answer = { status: number; body: any };
+
+/** A call as the panel makes it: with the session cookie and the header the server asks for. */
+export async function panel(app: App, cookie: string | null, method: string, path: string, body?: unknown): Promise<Answer> {
+  const response = await app.fetch(path, {
+    method,
+    headers: { ...(cookie ? { Cookie: cookie } : {}), "X-Chancela-Request": "1", "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: response.status, body: await response.json().catch(() => null) };
+}
+
+/** A call as an app makes it: with its credential. */
+export async function api(app: App, credential: string, method: string, path: string, body?: unknown, address = "203.0.113.7"): Promise<Answer> {
+  const response = await app.fetch(`/api/v1${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${credential}`, "CF-Connecting-IP": address, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: response.status, body: await response.json().catch(() => null) };
+}
+
+/** Signs in as the root and returns its session cookie. */
+export async function rootSession(app: App, google: Google): Promise<string> {
+  const { cookie } = await signIn(app, google, ROOT);
+  if (!cookie) throw new Error("the root could not sign in");
+  return cookie;
+}
+
+/** Creates an app with these permissions and powers; returns its id and credential. */
+export async function makeApp(app: App, cookie: string, name: string, permissions: Record<string, { read?: boolean; write?: boolean }> = {}, powers: Record<string, boolean> = {}) {
+  const created = await panel(app, cookie, "POST", "/api/admin/apps", { name });
+  if (created.status !== 201) throw new Error(`could not create the app: ${JSON.stringify(created.body)}`);
+  const changed = await panel(app, cookie, "PATCH", `/api/admin/apps/${created.body.id}`, { permissions, powers });
+  if (changed.status !== 200) throw new Error(`could not set the permissions: ${JSON.stringify(changed.body)}`);
+  return created.body as { id: string; credential: string };
+}
+
+/** The schema most tests use: `role` (required, with a default) and two optional keys. */
+export async function basicSchema(app: App, cookie: string) {
+  for (const key of [
+    { key: "role", type: "string", required: true, default: "user", allowed: ["user", "administrator"], selfVisible: true },
+    { key: "backoffice.usertype", type: "string" },
+    { key: "billing.plan", type: "string" },
+  ]) {
+    const made = await panel(app, cookie, "POST", "/api/admin/schema", key);
+    if (made.status !== 201) throw new Error(`could not create ${key.key}: ${JSON.stringify(made.body)}`);
+  }
+}

@@ -1,0 +1,437 @@
+// The administrator's panel. Plain JavaScript, no dependencies. Every text
+// comes from the server already in the person's language (the "texts" block),
+// and every change goes through /api/admin/ with the header the server asks for.
+
+const TEXTS = JSON.parse(document.getElementById("texts").textContent);
+const BOOT = JSON.parse(document.getElementById("boot").textContent);
+const root = document.getElementById("app");
+
+function t(key, vars = {}) {
+  let text = TEXTS[key] ?? key;
+  for (const [name, value] of Object.entries(vars)) text = text.replaceAll(`{${name}}`, String(value));
+  return text;
+}
+
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) {
+    if (value === false || value === null || value === undefined) continue;
+    if (name.startsWith("on")) el.addEventListener(name.slice(2), value);
+    else if (name === "class") el.className = value;
+    else if (name in el) el[name] = value;
+    else el.setAttribute(name, value);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
+  return el;
+}
+
+async function call(method, path, body) {
+  const response = await fetch(path, {
+    method,
+    headers: { "X-Chancela-Request": "1", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (response.status === 401) {
+    location.href = "/login";
+    return { ok: false, data: { error: "signed_out" } };
+  }
+  return { ok: response.ok, data: await response.json().catch(() => ({ error: "unexpected" })) };
+}
+
+/** The message for a refused call, in the person's language. */
+function problem(data) {
+  let text = t(`error.${data.error}`);
+  if (text === `error.${data.error}`) text = `${t("error.unexpected")} (${data.error})`;
+  if (data.key) text += ` — ${data.key}`;
+  if (data.problem) text += ` (${t(`error.value.${data.problem}`)})`;
+  if (data.count) text += ` ${t("error.affected", { count: data.count })}`;
+  if (data.emails?.length) text += ` ${data.emails.join(", ")}${data.count > data.emails.length ? "…" : ""}`;
+  return text;
+}
+
+const dates = new Intl.DateTimeFormat(BOOT.lang, { dateStyle: "short", timeStyle: "medium" });
+const when = (ms) => (ms ? dates.format(new Date(ms)) : "—");
+const notice = (text, kind = "error") => h("p", { class: `notice ${kind}`, role: "alert" }, text);
+const badge = (text, kind = "") => h("span", { class: `badge ${kind}` }, text);
+const button = (text, onclick, kind = "") => h("button", { type: "button", class: kind, onclick }, text);
+const field = (label, input, hint) => h("label", { class: "field" }, h("span", { class: "label" }, label), input, hint ? h("small", {}, hint) : null);
+const check = (label, input, hint) => h("label", { class: "check" }, input, h("span", {}, label, hint ? h("small", {}, hint) : null));
+
+const TABS = { users: showUsers, schema: showSchema, apps: showApps, audit: showAudit };
+
+function show() {
+  const tab = TABS[location.hash.slice(1)] ? location.hash.slice(1) : "users";
+  for (const link of document.querySelectorAll("[data-tab]")) link.classList.toggle("current", link.dataset.tab === tab);
+  root.replaceChildren(h("p", { class: "muted" }, t("common.loading")));
+  TABS[tab]().catch((error) => root.replaceChildren(notice(`${t("error.unexpected")} (${error.message})`)));
+}
+window.addEventListener("hashchange", show);
+document.getElementById("logout")?.addEventListener("click", async () => {
+  await call("POST", "/auth/logout");
+  location.href = "/login";
+});
+
+// ---- Props form, generated from the schema ----------------------------------
+
+/** Builds the inputs for the props and returns how to read them back. */
+function propsForm(keys, props, isNew) {
+  const readers = [];
+  const rows = keys.map((def) => {
+    const value = props[def.key];
+    let input;
+    let read;
+    if (def.type === "boolean") {
+      input = h("select", {}, def.required ? null : h("option", { value: "" }, "—"), h("option", { value: "true" }, t("common.yes")), h("option", { value: "false" }, t("common.no")));
+      input.value = value === undefined ? (def.required ? "false" : "") : String(value);
+      read = () => (input.value === "" ? null : input.value === "true");
+    } else if (def.type === "string[]" && def.allowed) {
+      const boxes = def.allowed.map((option) => h("input", { type: "checkbox", value: option, checked: (value ?? []).includes(option) }));
+      input = h("div", { class: "options" }, boxes.map((box) => h("label", { class: "check" }, box, box.value)));
+      read = () => { const chosen = boxes.filter((box) => box.checked).map((box) => box.value); return chosen.length || def.required ? chosen : null; };
+    } else if (def.type === "string[]") {
+      input = h("textarea", { rows: 3, value: (value ?? []).join("\n"), placeholder: t("props.one_per_line") });
+      read = () => { const lines = input.value.split("\n").map((line) => line.trim()).filter(Boolean); return lines.length || def.required ? lines : null; };
+    } else if (def.allowed) {
+      input = h("select", {}, def.required && value !== undefined ? null : h("option", { value: "" }, "—"), def.allowed.map((option) => h("option", { value: option }, option)));
+      input.value = value ?? "";
+      read = () => (input.value === "" ? null : input.value);
+    } else if (def.type === "string") {
+      input = h("input", { type: "text", value: value ?? "", maxLength: def.maxLength ?? 4000 });
+      read = () => (input.value === "" ? null : input.value);
+    } else {
+      input = h("input", { type: "number", step: def.type === "integer" ? "1" : "any", value: value ?? "" });
+      read = () => (input.value.trim() === "" ? null : Number(input.value));
+    }
+    readers.push([def.key, read]);
+    const title = [h("code", {}, def.key), " ", badge(def.type), def.required ? badge(t("schema.required"), "warn") : null];
+    return field(title, input, def.description);
+  });
+  return {
+    element: keys.length ? h("div", { class: "props" }, rows) : h("p", { class: "muted" }, t("props.no_schema")),
+    read() {
+      const out = {};
+      for (const [key, read] of readers) {
+        const value = read();
+        // A new user simply leaves empty keys out; an existing one has them removed.
+        if (value !== null || !isNew) out[key] = value;
+      }
+      return out;
+    },
+  };
+}
+
+// ---- Users ------------------------------------------------------------------
+
+async function showUsers() {
+  const search = h("input", { type: "search", placeholder: t("users.search"), "aria-label": t("users.search") });
+  const body = h("tbody");
+  const more = button(t("common.more"), () => load(false));
+  let next = null;
+
+  async function load(reset) {
+    const { ok, data } = await call("GET", `/api/admin/users?q=${encodeURIComponent(search.value)}&after=${encodeURIComponent(reset ? "" : next ?? "")}`);
+    if (!ok) return root.prepend(notice(problem(data)));
+    if (reset) body.replaceChildren();
+    for (const user of data.users) {
+      body.append(h("tr", {},
+        h("td", {}, user.email),
+        h("td", {},
+          user.root === "current" ? badge(t("users.root"), "strong") : null,
+          user.root === "stale" ? badge(t("users.root_stale"), "danger") : null,
+          user.isAdmin ? badge(t("users.admin"), "strong") : null,
+          user.active ? null : badge(t("users.inactive"), "warn")),
+        h("td", { class: "actions" }, button(t("common.edit"), () => editUser(user.email)))));
+    }
+    if (!body.children.length) body.append(h("tr", {}, h("td", { colSpan: 3, class: "muted" }, t("users.none"))));
+    next = data.next;
+    more.hidden = !next;
+  }
+
+  let timer;
+  search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => load(true), 250); });
+  root.replaceChildren(
+    h("div", { class: "toolbar" }, h("h2", {}, t("nav.users")), search, button(t("users.new"), () => editUser(null), "primary")),
+    h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, t("users.email")), h("th", {}, t("users.status")), h("th", {}))), body),
+    more);
+  await load(true);
+}
+
+async function editUser(email) {
+  const isNew = email === null;
+  const [schema, found] = await Promise.all([
+    call("GET", "/api/admin/schema"),
+    isNew ? { ok: true, data: { props: {} } } : call("GET", `/api/admin/users/${encodeURIComponent(email)}`),
+  ]);
+  if (!schema.ok || !found.ok) return root.replaceChildren(notice(problem(schema.ok ? found.data : schema.data)), button(t("common.back"), show));
+  const user = found.data;
+  const path = `/api/admin/users/${encodeURIComponent(email ?? "")}`;
+  const message = h("div");
+  const say = (result) => (result.ok ? show() : message.replaceChildren(notice(problem(result.data))));
+  const emailInput = h("input", { type: "email", required: true, autocomplete: "off" });
+  const adminInput = h("input", { type: "checkbox" });
+  const form = propsForm(schema.data.keys, user.props, isNew);
+
+  const save = async (event) => {
+    event.preventDefault();
+    say(isNew
+      ? await call("POST", "/api/admin/users", { email: emailInput.value, isAdmin: adminInput.checked, props: form.read() })
+      : await call("PATCH", path, { props: form.read() }));
+  };
+  const change = (body, question) => async () => { if (!question || confirm(question)) say(await call("PATCH", path, body)); };
+  const remove = async () => {
+    // Deleting is final, so the person types the e-mail to confirm.
+    if (prompt(t("users.delete_confirm", { email })) === email) say(await call("DELETE", path));
+  };
+
+  const self = email === BOOT.email;
+  const actions = isNew ? null : h("section", { class: "card" },
+    h("h3", {}, t("users.actions")),
+    user.root === "current" ? h("p", { class: "muted" }, t("users.root_note")) : null,
+    user.root === "stale" ? h("p", { class: "notice warn" }, t("users.root_stale_note")) : null,
+    self ? h("p", { class: "muted" }, t("users.self_note")) : null,
+    h("div", { class: "buttons" },
+      user.root === "stale" ? button(t("users.convert_root"), change({ convertRoot: true }, t("users.convert_root_confirm"))) : null,
+      !user.root && !self ? button(user.isAdmin ? t("users.demote") : t("users.promote"), change({ isAdmin: !user.isAdmin }, user.isAdmin ? null : t("users.promote_confirm", { email }))) : null,
+      !user.root && !self ? button(user.active ? t("users.deactivate") : t("users.reactivate"), change({ active: !user.active })) : null,
+      user.googleLinked && user.root !== "current" ? button(t("users.unlink_google"), change({ unlinkGoogle: true }, t("users.unlink_google_confirm"))) : null,
+      user.root !== "current" && !self ? button(t("users.delete"), remove, "danger") : null));
+
+  root.replaceChildren(
+    h("div", { class: "toolbar" }, h("h2", {}, isNew ? t("users.new") : email), button(t("common.back"), show)),
+    message,
+    h("form", { class: "card", onsubmit: save },
+      isNew ? [field(t("users.email"), emailInput), check(t("users.is_admin"), adminInput, t("users.is_admin_hint"))] : h("p", { class: "muted" }, t("users.created_at", { date: when(user.createdAt) })),
+      h("h3", {}, t("users.props")), form.element,
+      h("div", { class: "buttons" }, h("button", { type: "submit", class: "primary" }, t("common.save")))),
+    actions);
+}
+
+// ---- Schema -----------------------------------------------------------------
+
+const TYPES = ["string", "integer", "number", "boolean", "string[]"];
+const list = (text) => text.split(/[\n,]/).map((item) => item.trim()).filter(Boolean);
+
+async function showSchema() {
+  const { ok, data } = await call("GET", "/api/admin/schema");
+  if (!ok) return root.replaceChildren(notice(problem(data)));
+  const remove = async (def) => {
+    const impact = await call("GET", `/api/admin/schema/${encodeURIComponent(def.key)}/impact`);
+    if (!impact.ok) return root.prepend(notice(problem(impact.data)));
+    if (!confirm(t("schema.delete_confirm", { key: def.key, users: impact.data.users, apps: impact.data.apps }))) return;
+    const result = await call("DELETE", `/api/admin/schema/${encodeURIComponent(def.key)}`);
+    result.ok ? show() : root.prepend(notice(problem(result.data)));
+  };
+  root.replaceChildren(
+    h("div", { class: "toolbar" }, h("h2", {}, t("nav.schema")), button(t("schema.new"), () => editKey(null), "primary")),
+    h("p", { class: "muted" }, t("schema.intro")),
+    h("table", {},
+      h("thead", {}, h("tr", {}, ["schema.key", "schema.type", "schema.default", "schema.description"].map((key) => h("th", {}, t(key))), h("th", {}))),
+      h("tbody", {}, data.keys.length ? data.keys.map((def) => h("tr", {},
+        h("td", {}, h("code", {}, def.key), " ", def.required ? badge(t("schema.required"), "warn") : null, def.selfVisible ? badge(t("schema.visible")) : null),
+        h("td", {}, def.type, def.allowed ? h("small", {}, ` (${def.allowed.join(", ")})`) : null),
+        h("td", {}, def.default === null ? "—" : h("code", {}, JSON.stringify(def.default))),
+        h("td", {}, def.description),
+        h("td", { class: "actions" }, button(t("common.edit"), () => editKey(def)), button(t("common.delete"), () => remove(def), "danger"))))
+        : h("tr", {}, h("td", { colSpan: 5, class: "muted" }, t("schema.none"))))));
+}
+
+function editKey(def) {
+  const isNew = def === null;
+  const key = h("input", { type: "text", required: true, value: def?.key ?? "", disabled: !isNew, placeholder: "backoffice.usertype" });
+  const type = h("select", {}, TYPES.map((name) => h("option", { value: name }, name)));
+  type.value = def?.type ?? "string";
+  const required = h("input", { type: "checkbox", checked: def?.required ?? false });
+  const visible = h("input", { type: "checkbox", checked: def?.selfVisible ?? false });
+  const fallback = h("input", { type: "text", value: def?.default === null || def === null ? "" : Array.isArray(def.default) ? def.default.join(", ") : String(def.default) });
+  const allowed = h("textarea", { rows: 3, value: (def?.allowed ?? []).join("\n") });
+  const maxLength = h("input", { type: "number", min: 1, max: 4000, value: def?.maxLength ?? "" });
+  const description = h("input", { type: "text", maxLength: 500, value: def?.description ?? "" });
+  const message = h("div");
+  const textOnly = [field(t("schema.allowed"), allowed, t("schema.allowed_hint")), field(t("schema.max_length"), maxLength)];
+  const sync = () => { for (const el of textOnly) el.hidden = !type.value.startsWith("string"); };
+  type.addEventListener("change", sync);
+  sync();
+
+  const readDefault = () => {
+    const text = fallback.value.trim();
+    if (text === "") return null;
+    if (type.value === "integer" || type.value === "number") return Number(text);
+    if (type.value === "boolean") return ["true", "1", t("common.yes").toLowerCase()].includes(text.toLowerCase()) ? true : ["false", "0", t("common.no").toLowerCase()].includes(text.toLowerCase()) ? false : text;
+    return type.value === "string[]" ? list(text) : text;
+  };
+  const save = async (event) => {
+    event.preventDefault();
+    const textual = type.value.startsWith("string");
+    const body = {
+      key: key.value.trim(), type: type.value, required: required.checked, selfVisible: visible.checked, default: readDefault(),
+      description: description.value, allowed: textual ? list(allowed.value) : null, maxLength: textual && maxLength.value ? Number(maxLength.value) : null,
+    };
+    const result = isNew ? await call("POST", "/api/admin/schema", body) : await call("PUT", `/api/admin/schema/${encodeURIComponent(def.key)}`, body);
+    result.ok ? show() : message.replaceChildren(notice(problem(result.data)));
+  };
+
+  root.replaceChildren(
+    h("div", { class: "toolbar" }, h("h2", {}, isNew ? t("schema.new") : def.key), button(t("common.back"), show)),
+    message,
+    h("form", { class: "card", onsubmit: save },
+      field(t("schema.key"), key, t("schema.key_hint")),
+      field(t("schema.type"), type, isNew ? null : t("schema.change_hint")),
+      textOnly,
+      check(t("schema.required"), required, t("schema.required_hint")),
+      field(t("schema.default"), fallback, t("schema.default_hint")),
+      field(t("schema.description"), description),
+      check(t("schema.visible"), visible, t("schema.visible_hint")),
+      h("div", { class: "buttons" }, h("button", { type: "submit", class: "primary" }, t("common.save")))));
+}
+
+// ---- Apps -------------------------------------------------------------------
+
+const POWERS = ["list", "create", "deactivate", "delete"];
+
+/** Shows a credential the only time it exists in plain text. */
+function reveal(credential) {
+  root.replaceChildren(
+    h("div", { class: "toolbar" }, h("h2", {}, t("apps.credential"))),
+    h("div", { class: "card" },
+      notice(t("apps.credential_once"), "warn"),
+      h("pre", { class: "secret" }, credential),
+      h("div", { class: "buttons" },
+        button(t("apps.copy"), () => navigator.clipboard?.writeText(credential)),
+        button(t("apps.credential_saved"), show, "primary"))));
+}
+
+async function showApps() {
+  const { ok, data } = await call("GET", "/api/admin/apps");
+  if (!ok) return root.replaceChildren(notice(problem(data)));
+  const name = h("input", { type: "text", required: true, maxLength: 60, placeholder: t("apps.name") , "aria-label": t("apps.name") });
+  const message = h("div");
+  const create = async (event) => {
+    event.preventDefault();
+    const result = await call("POST", "/api/admin/apps", { name: name.value });
+    result.ok ? reveal(result.data.credential) : message.replaceChildren(notice(problem(result.data)));
+  };
+  root.replaceChildren(
+    h("div", { class: "toolbar" }, h("h2", {}, t("nav.apps")), h("form", { class: "inline", onsubmit: create }, name, h("button", { type: "submit", class: "primary" }, t("apps.new")))),
+    message,
+    h("p", { class: "muted" }, t("apps.intro")),
+    h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, t("apps.name")), h("th", {}, t("apps.credential")), h("th", {}, t("apps.powers")), h("th", {}))),
+      h("tbody", {}, data.apps.length ? data.apps.map((app) => h("tr", {},
+        h("td", {}, app.name),
+        h("td", {}, app.hasCredential ? h("code", {}, `${app.keyPrefix}…`) : badge(t("apps.no_credential"), "warn")),
+        h("td", {}, POWERS.filter((power) => app.powers[power]).map((power) => badge(t(`apps.power.${power}`), power === "delete" ? "danger" : "")),
+          ` ${t("apps.keys_count", { count: Object.keys(app.permissions).length })}`),
+        h("td", { class: "actions" }, button(t("common.edit"), () => editApp(app)))))
+        : h("tr", {}, h("td", { colSpan: 4, class: "muted" }, t("apps.none"))))));
+}
+
+async function editApp(app) {
+  const schema = await call("GET", "/api/admin/schema");
+  if (!schema.ok) return root.replaceChildren(notice(problem(schema.data)));
+  const path = `/api/admin/apps/${encodeURIComponent(app.id)}`;
+  const message = h("div");
+  const name = h("input", { type: "text", required: true, maxLength: 60, value: app.name });
+  const powers = Object.fromEntries(POWERS.map((power) => [power, h("input", { type: "checkbox", checked: app.powers[power] })]));
+  const writeWarning = notice(t("apps.write_warning"), "warn");
+  const boxes = schema.data.keys.map((def) => ({
+    key: def.key,
+    read: h("input", { type: "checkbox", checked: app.permissions[def.key]?.read ?? false, "aria-label": `${t("apps.read")} ${def.key}` }),
+    write: h("input", { type: "checkbox", checked: app.permissions[def.key]?.write ?? false, "aria-label": `${t("apps.write")} ${def.key}` }),
+  }));
+  const sync = () => { writeWarning.hidden = !boxes.some((box) => box.write.checked); };
+  for (const box of boxes) box.write.addEventListener("change", sync);
+  sync();
+
+  // Props are grouped by the prefix before the first dot (the system they belong to).
+  const groups = new Map();
+  for (const box of boxes) {
+    const prefix = box.key.includes(".") ? box.key.slice(0, box.key.indexOf(".")) : "";
+    groups.set(prefix, [...(groups.get(prefix) ?? []), box]);
+  }
+  const rows = [...groups].flatMap(([prefix, members]) => [
+    prefix ? h("tr", { class: "group" }, h("th", { colSpan: 3 }, prefix)) : null,
+    members.map((box) => h("tr", {}, h("td", {}, h("code", {}, box.key)), h("td", { class: "center" }, box.read), h("td", { class: "center" }, box.write))),
+  ]);
+
+  const save = async (event) => {
+    event.preventDefault();
+    const result = await call("PATCH", path, {
+      name: name.value,
+      powers: Object.fromEntries(POWERS.map((power) => [power, powers[power].checked])),
+      permissions: Object.fromEntries(boxes.map((box) => [box.key, { read: box.read.checked, write: box.write.checked }])),
+    });
+    result.ok ? show() : message.replaceChildren(notice(problem(result.data)));
+  };
+  const act = (action, question, done) => async () => {
+    if (!confirm(question)) return;
+    const result = action === "delete" ? await call("DELETE", path) : await call("POST", `${path}/${action}`);
+    result.ok ? done(result.data) : message.replaceChildren(notice(problem(result.data)));
+  };
+
+  root.replaceChildren(
+    h("div", { class: "toolbar" }, h("h2", {}, app.name), button(t("common.back"), show)),
+    message,
+    h("form", { class: "card", onsubmit: save },
+      field(t("apps.name"), name),
+      h("h3", {}, t("apps.permissions")),
+      h("p", { class: "muted" }, t("apps.permissions_hint")),
+      boxes.length ? h("table", { class: "permissions" },
+        h("thead", {}, h("tr", {}, h("th", {}, t("schema.key")), h("th", { class: "center" }, t("apps.read")), h("th", { class: "center" }, t("apps.write")))),
+        h("tbody", {}, rows)) : h("p", { class: "muted" }, t("props.no_schema")),
+      writeWarning,
+      h("h3", {}, t("apps.powers")),
+      h("p", { class: "muted" }, t("apps.powers_hint")),
+      POWERS.map((power) => check(t(`apps.power.${power}`), powers[power], t(`apps.power.${power}_hint`))),
+      h("div", { class: "buttons" }, h("button", { type: "submit", class: "primary" }, t("common.save")))),
+    h("section", { class: "card" },
+      h("h3", {}, t("apps.credential")),
+      h("p", {}, app.hasCredential ? [h("code", {}, `${app.keyPrefix}…`), ` ${t("apps.rotated_at", { date: when(app.rotatedAt ?? app.createdAt) })}`] : t("apps.no_credential")),
+      h("div", { class: "buttons" },
+        button(app.hasCredential ? t("apps.rotate") : t("apps.generate"), act("rotate", t("apps.rotate_confirm"), (data) => reveal(data.credential))),
+        app.hasCredential ? button(t("apps.revoke"), act("revoke", t("apps.revoke_confirm"), show), "danger") : null,
+        button(t("apps.delete"), act("delete", t("apps.delete_confirm", { name: app.name }), show), "danger"))));
+}
+
+// ---- Audit log --------------------------------------------------------------
+
+const ACTIONS = ["login", "user", "root", "schema", "app"];
+
+async function showAudit() {
+  const actor = h("input", { type: "search", placeholder: t("audit.actor") , "aria-label": t("audit.actor") });
+  const target = h("input", { type: "search", placeholder: t("audit.target") , "aria-label": t("audit.target") });
+  const action = h("select", { "aria-label": t("audit.action") }, h("option", { value: "" }, t("audit.all")), ACTIONS.map((group) => h("option", { value: `${group}.` }, t(`audit.group.${group}`))));
+  const body = h("tbody");
+  const more = button(t("common.more"), () => load(false));
+  let next = null;
+
+  async function load(reset) {
+    const query = new URLSearchParams({ actor: actor.value, target: target.value, action: action.value, before: reset ? "" : next ?? "" });
+    const { ok, data } = await call("GET", `/api/admin/audit?${query}`);
+    if (!ok) return root.prepend(notice(problem(data)));
+    if (reset) body.replaceChildren();
+    for (const entry of data.entries) {
+      const detail = Object.keys(entry.detail).length ? JSON.stringify(entry.detail) : "";
+      body.append(h("tr", {},
+        h("td", { class: "nowrap" }, when(entry.at)),
+        h("td", {}, entry.actor, " ", badge(t(`audit.actor.${entry.actorType}`))),
+        h("td", {}, t(`audit.action.${entry.action}`)),
+        h("td", {}, entry.target),
+        h("td", {}, detail ? h("code", { class: "detail" }, detail) : null),
+        h("td", { class: "muted nowrap" }, entry.ip)));
+    }
+    if (!body.children.length) body.append(h("tr", {}, h("td", { colSpan: 6, class: "muted" }, t("audit.none"))));
+    next = data.next;
+    more.hidden = !next;
+  }
+
+  let timer;
+  const refresh = () => { clearTimeout(timer); timer = setTimeout(() => load(true), 250); };
+  for (const input of [actor, target, action]) input.addEventListener("input", refresh);
+  root.replaceChildren(
+    h("div", { class: "toolbar" }, h("h2", {}, t("nav.audit")), actor, action, target),
+    h("table", {}, h("thead", {}, h("tr", {}, ["audit.when", "audit.actor", "audit.action", "audit.target", "audit.detail", "audit.ip"].map((key) => h("th", {}, t(key))))), body),
+    more);
+  await load(true);
+}
+
+show();

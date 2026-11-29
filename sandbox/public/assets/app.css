@@ -1,0 +1,80 @@
+/* The layout of every page. Colors come from /label/theme.css, loaded after
+   this file; the values here are only the fallback. */
+:root {
+  --brand: #1f4e79; --brand-contrast: #fff; --page: #f4f5f7; --surface: #fff; --text: #1c2430;
+  --muted: #5d6877; --line: #d9dee5; --danger: #a4262c; --warning-bg: #fff4ce; --warning-text: #5c4400;
+}
+* { box-sizing: border-box; }
+html { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--page); }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
+main { flex: 1; width: 100%; max-width: 1100px; margin: 0 auto; padding: 1.5rem 1rem; }
+[hidden] { display: none !important; }
+h1 { font-size: 1.5rem; margin: 0 0 .5rem; }
+h2 { font-size: 1.2rem; margin: 0; }
+h3 { font-size: 1rem; margin: 1.25rem 0 .5rem; }
+a { color: var(--brand); }
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; }
+small { display: block; color: var(--muted); font-weight: normal; }
+.muted { color: var(--muted); }
+.center { text-align: center; }
+.nowrap { white-space: nowrap; }
+
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; padding: .6rem 1rem; background: var(--surface); border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: .5rem; font-weight: 600; color: var(--text); text-decoration: none; }
+.tabs { display: flex; flex-wrap: wrap; gap: .25rem; flex: 1; }
+.tabs a { padding: .35rem .7rem; border-radius: 6px; text-decoration: none; color: var(--text); }
+.tabs a.current { background: var(--brand); color: var(--brand-contrast); }
+.account { display: flex; align-items: center; gap: .6rem; margin-left: auto; }
+.who { color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+.bottom { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1rem; padding: .8rem 1rem; color: var(--muted); font-size: .9rem; border-top: 1px solid var(--line); }
+.languages { display: flex; gap: .75rem; }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 1.25rem; margin-bottom: 1rem; }
+.narrow { max-width: 520px; margin: 2rem auto; }
+.tagline { color: var(--muted); margin-top: 0; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-bottom: 1rem; }
+.toolbar h2 { margin-right: auto; overflow-wrap: anywhere; }
+.inline { display: flex; gap: .5rem; }
+.buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+
+button, .button { font: inherit; padding: .45rem .9rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); cursor: pointer; text-decoration: none; display: inline-block; }
+button:hover, .button:hover { border-color: var(--brand); }
+button.primary, .button.primary { background: var(--brand); border-color: var(--brand); color: var(--brand-contrast); }
+button.danger { color: var(--danger); border-color: var(--danger); }
+input, select, textarea { font: inherit; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); max-width: 100%; }
+input[type="text"], input[type="email"], input[type="number"], textarea, .field select { width: 100%; }
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.field { display: block; margin-bottom: .9rem; }
+.field .label { display: block; font-weight: 600; margin-bottom: .2rem; }
+.check { display: flex; align-items: flex-start; gap: .5rem; margin-bottom: .6rem; }
+.check input { margin-top: .3rem; }
+.options { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+
+table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 1rem; }
+th, td { text-align: left; padding: .55rem .75rem; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+th.center, td.center { text-align: center; }
+tr:last-child > td, tr:last-child > th { border-bottom: 0; }
+thead th { font-size: .85rem; color: var(--muted); font-weight: 600; }
+tr.group th { background: var(--page); font-size: .85rem; }
+td.actions { text-align: right; white-space: nowrap; }
+td.actions button { margin-left: .35rem; }
+table.plain { border: 0; }
+table.plain th { width: 40%; font-weight: 600; }
+.detail { display: block; max-width: 28rem; font-size: .8rem; color: var(--muted); }
+
+.badge { display: inline-block; padding: 0 .5rem; margin-right: .25rem; border-radius: 999px; border: 1px solid var(--line); font-size: .78rem; color: var(--muted); white-space: nowrap; }
+.badge.strong { border-color: var(--brand); color: var(--brand); }
+.badge.warn { background: var(--warning-bg); color: var(--warning-text); border-color: transparent; }
+.badge.danger { border-color: var(--danger); color: var(--danger); }
+.notice { padding: .7rem .9rem; border-radius: 8px; margin: 0 0 1rem; }
+.notice.error { border: 1px solid var(--danger); color: var(--danger); }
+.notice.warn { background: var(--warning-bg); color: var(--warning-text); }
+.secret { padding: .9rem; background: var(--page); border: 1px dashed var(--line); border-radius: 8px; overflow-x: auto; user-select: all; }
+
+@media (max-width: 640px) {
+  table, thead, tbody, tr, th, td { display: block; }
+  thead { display: none; }
+  tr { border-bottom: 1px solid var(--line); }
+  th, td { border: 0; padding: .35rem .75rem; }
+  td.actions { text-align: left; }
+}

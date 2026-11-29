@@ -1,0 +1,89 @@
+import type { Database, Databases, SqlParam } from "../deps/databases.ts";
+
+/** One statement of a `db.batch`: the SQL and its parameters. */
+export type Statement = [sql: string, ...params: SqlParam[]];
+
+// The schema history. To change the schema, append a statement: never edit or
+// remove one that already ran.
+const MIGRATIONS = [
+  `CREATE TABLE users (
+    email TEXT PRIMARY KEY,
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    authorized_by_environment INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    google_sub TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  // One row per key, so two apps writing different keys never overwrite each other.
+  `CREATE TABLE user_props (
+    email TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY (email, key)
+  )`,
+  "CREATE INDEX user_props_by_key ON user_props (key)",
+  `CREATE TABLE schema_keys (
+    key TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
+    required INTEGER NOT NULL DEFAULT 0,
+    default_value TEXT,
+    description TEXT NOT NULL DEFAULT '',
+    self_visible INTEGER NOT NULL DEFAULT 0,
+    allowed TEXT,
+    max_length INTEGER,
+    position INTEGER NOT NULL
+  )`,
+  `CREATE TABLE apps (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    key_hash TEXT UNIQUE,
+    key_prefix TEXT,
+    can_list INTEGER NOT NULL DEFAULT 0,
+    can_create INTEGER NOT NULL DEFAULT 0,
+    can_deactivate INTEGER NOT NULL DEFAULT 0,
+    can_delete INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    rotated_at INTEGER
+  )`,
+  `CREATE TABLE app_permissions (
+    app_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    can_read INTEGER NOT NULL DEFAULT 0,
+    can_write INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (app_id, key)
+  )`,
+  `CREATE TABLE sessions (
+    token_hash TEXT PRIMARY KEY,
+    email TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  )`,
+  "CREATE INDEX sessions_by_email ON sessions (email)",
+  `CREATE TABLE audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL,
+    actor_type TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '{}',
+    ip TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE TABLE throttle (
+    bucket TEXT NOT NULL,
+    window INTEGER NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY (bucket, window)
+  )`,
+];
+
+/** The one database of Chancela. */
+export function openDb(databases: Databases): Database {
+  return databases.open("chancela", MIGRATIONS);
+}
+
+/** Escapes `%`, `_` and `\` so user text can be used inside a LIKE pattern (with ESCAPE '\'). */
+export function likeText(text: string): string {
+  return text.replace(/[\\%_]/g, (char) => `\\${char}`);
+}

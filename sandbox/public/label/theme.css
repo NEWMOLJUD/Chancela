@@ -1,0 +1,13 @@
+/* The colors of your installation. Change the values; keep the names. */
+:root {
+  --brand: #1f4e79;          /* buttons, links, the current tab */
+  --brand-contrast: #ffffff; /* text on top of --brand */
+  --page: #f4f5f7;           /* page background */
+  --surface: #ffffff;        /* cards and tables */
+  --text: #1c2430;
+  --muted: #5d6877;
+  --line: #d9dee5;
+  --danger: #a4262c;
+  --warning-bg: #fff4ce;
+  --warning-text: #5c4400;
+}
