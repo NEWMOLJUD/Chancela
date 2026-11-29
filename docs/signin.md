@@ -2,20 +2,19 @@
 
 For the developer of an app that will let Chancela sign its users in. By the end, someone who signed in to Chancela is signed in to your app, with no sign-in page of your own, and your backend knows their e-mail and the props it may read.
 
-Your app runs either **under the same parent domain** as Chancela (`app.example.org` next to `chancela.example.org`) or **anywhere else** (`app.example.com`, `workers.dev`, `localhost`). The code is the same in both cases. The only difference, explained below, is how the token reaches you: through a shared cookie, or through a redirect.
+Your app can run anywhere: under the same domain as Chancela, under another one, on `workers.dev`, on `localhost`. Cookies never cross from Chancela to your app. Your app sends the person to Chancela and receives them back with a one-time code, which it trades for a token of its own. Someone already signed in to Chancela comes straight back, with no screen shown.
 
 ## Before you start
 
 - An administrator has registered your app in the panel and given you its **credential** (`chk_…`). Keep it on your server only. See [api.md](api.md#credential).
 - An administrator has listed your app's **sites** (`https://app.example.org`; `http://localhost:3000` is accepted for development) under *Sites of this app*. Chancela sends people back only to registered sites.
-- The panel shows a badge next to your app: **shared cookie** when it shares a domain Chancela can set a cookie for, **sign-in by redirect** otherwise. Browsers refuse cookies set for shared domains such as `workers.dev` or `github.io`; the panel warns when that is the case, and the redirect is then used.
 
 ## The code
 
 The same lines as the panel shows under *Code for the app*. In your backend, on every request:
 
 ```js
-const token = query.chancela_code ?? cookies["chancela_app_session"] ?? cookies["__Secure-chancela-public-session-token"];
+const token = query.chancela_code ?? cookies["chancela_app_session"];
 const answer = await fetch("https://chancela.example.org/api/v1/sessions/resolve", {
   method: "POST",
   headers: { Authorization: "Bearer " + CHANCELA_KEY, "Content-Type": "application/json" },
@@ -31,21 +30,9 @@ That is all. One call, one field to look at:
 - **`answer.next` is an address**: send the person there, with `answer.set_cookie` as a `Set-Cookie` header when it is present. Either they are not signed in and `next` is Chancela's sign-in page, or they just came back from it and `next` is the same address they are at, cleaned of the code.
 - **`answer.next` is `null`**: the person is signed in. `answer.email` and `answer.props` say who.
 
-Keep the three-way lookup of `token` as it is: it is what makes the shared cookie, your own cookie and the one-time code all work with one block.
+Keep the two-way lookup of `token` as it is: it is what makes your own cookie and the one-time code both work with one block.
 
 ## What happens behind it
-
-### Shared cookie (same domain)
-
-1. A person signs in to Chancela with Google.
-2. Chancela sets a cookie named `__Secure-chancela-public-session-token` for the parent domain, for example `example.org`. The browser now sends it to every site under that domain, including yours. It never opens Chancela's own panel: it is a separate token that only means something to the API.
-3. Your backend sends its value as `token`. The answer is who the person is, with `next: null`.
-
-If there is no cookie yet (the person never signed in to Chancela, signed out, or the session expired), the answer is `valid: false` with `next` pointing to Chancela, and the redirect below takes over. Afterwards the person has both the shared cookie and your own; either one works.
-
-### Redirect (another domain, or no cookie yet)
-
-Cookies do not cross domains, so nothing from Chancela reaches your app by itself. Your app sends the person to Chancela and receives them back with a one-time code, which it trades for a token of its own.
 
 1. **Your backend has no token** (or one that no longer works). It calls `sessions/resolve` and gets:
 
@@ -97,9 +84,8 @@ These come from Chancela's sign-in route and mean the app sent something wrong. 
 ## What to know
 
 - **Ask on every request**, or at least often. The answer is only true at the moment you ask. If you cache it for five minutes, someone who signed out of Chancela stays signed in to your app for five minutes.
-- **To sign someone out of your app alone**, delete your `chancela_app_session` cookie. The shared cookie belongs to Chancela: you cannot delete it, and your app cannot end the person's session at Chancela. An app that must sign people out on its own keeps its own session on top of this one.
-- **Every site under the parent domain receives the shared cookie, and any of them can set it.** A compromised site under `example.org` could plant a cookie and sign a visitor in to your app as someone else. Rely on the shared cookie only when every site under that domain is yours and trusted.
-- **Known limit of the redirect: someone can be signed in as another person on purpose.** Your app keeps nothing between sending the person away and receiving them back. An attacker can sign in as themselves, copy the address of step 3 and get a victim to open it within 60 seconds: the victim is then using the attacker's account in your app without noticing. If that matters for your app (people type things into it that the account's owner should not see), set a random value in a cookie before step 2, add it to `return_url` as a query parameter, and in step 4 refuse a code whose `return_url` value does not match the cookie.
+- **To sign someone out of your app alone**, delete your `chancela_app_session` cookie. Your app cannot end the person's session at Chancela: the next time they are sent there, they come straight back signed in. An app that must sign people out on its own keeps its own session on top of this one.
+- **Known limit: someone can be signed in as another person on purpose.** Your app keeps nothing between sending the person away and receiving them back. An attacker can sign in as themselves, copy the address of step 3 and get a victim to open it within 60 seconds: the victim is then using the attacker's account in your app without noticing. If that matters for your app (people type things into it that the account's owner should not see), set a random value in a cookie before step 2, add it to `return_url` as a query parameter, and in step 4 refuse a code whose `return_url` value does not match the cookie.
 - **Your app still needs its own protection against forged requests (CSRF)** for what people do in it. Chancela only tells you who they are.
 - A `401` from `sessions/resolve` means your **credential** is wrong, never the person's token. A bad token is an ordinary `200` with `valid: false`. A deactivated user answers the same as a signed-out one.
 - `sessions/check` is the first name of this route and still works, with the same answer.

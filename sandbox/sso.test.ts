@@ -6,9 +6,7 @@ import type { AppRow } from "./apps.ts";
 import { openDb } from "./db.ts";
 import { finishGoogle } from "./google.ts";
 import { endSession } from "./sessions.ts";
-import {
-  allowedReturn, checkSession, clearSharedCookies, looksPublicSuffix, parentDomains, parseOrigin, returnPath, SHARED_COOKIE, sharedCookieDomain,
-} from "./sso.ts";
+import { allowedReturn, checkSession, parseOrigin, returnPath } from "./sso.ts";
 import { api, appLogin, basicSchema, CLIENT_ID, makeApp, ownOrigin, panel, ROOT, rootSession, scenario, signIn } from "./testkit.ts";
 
 const PORTAL = "https://portal.example.com";
@@ -20,10 +18,7 @@ const signedOut = (body: any, origin: string, appId: string, front: string) => {
   return [login.origin, login.pathname, login.searchParams.get("app"), login.searchParams.get("return")].join(" ") === [origin, "/auth/app/start", appId, front].join(" ");
 };
 
-/**
- * Chancela's database in memory, for what the test runtime cannot show: it
- * answers at 127.0.0.1, which shares a cookie with nobody.
- */
+/** Chancela's database in memory, to follow `checkSession` on its own. */
 function memoryDb(): Database {
   const sqlite = new DatabaseSync(":memory:");
   const run = (sql: string, params: SqlParam[]) =>
@@ -38,27 +33,6 @@ function memoryDb(): Database {
 
 export default function (tests: Tests) {
   const { test, assert } = tests;
-
-  test("the shared cookie's domain is the part of the address the apps have in common, or none", () => {
-    assert.equal(sharedCookieDomain("chancela.example.org", ["app.example.org"]), "example.org");
-    assert.equal(sharedCookieDomain("chancela.example.org", ["portal.example.com"]), null, "another domain shares nothing");
-    assert.equal(sharedCookieDomain("chancela.example.org", []), null);
-    assert.equal(sharedCookieDomain("auth.id.example.org", ["app.id.example.org"]), "id.example.org", "as narrow as it can be");
-    assert.equal(sharedCookieDomain("auth.id.example.org", ["app.id.example.org", "shop.example.org"]), "example.org", "wide enough for every app that shares one");
-    assert.equal(sharedCookieDomain("chancela.example.org", ["chancela.example.org"]), "chancela.example.org");
-    assert.equal(sharedCookieDomain("example.org", ["other.org"]), null, "one label in common is never enough");
-    assert.equal(sharedCookieDomain("127.0.0.1", ["127.0.0.1"]), null, "an address is not a domain");
-    assert.equal(sharedCookieDomain("10.0.0.1", ["9.0.0.1"]), null);
-    assert.equal(sharedCookieDomain("localhost", ["localhost"]), null);
-
-    assert.equal(parentDomains("auth.id.example.org"), ["auth.id.example.org", "id.example.org", "example.org"]);
-    assert.equal(parentDomains("127.0.0.1"), []);
-    assert.equal(clearSharedCookies("chancela.example.org").map((line) => /Domain=([^;]+)/.exec(line)?.[1]), ["chancela.example.org", "example.org"]);
-    assert(clearSharedCookies("chancela.example.org").every((line) => line.startsWith(`${SHARED_COOKIE}=;`) && line.includes("Max-Age=0")));
-
-    for (const domain of ["workers.dev", "team.workers.dev", "com.br", "co.uk", "pages.dev"]) assert(looksPublicSuffix(domain), domain);
-    for (const domain of ["example.org", "id.example.com", "empresa.com.br"]) assert(!looksPublicSuffix(domain), domain);
-  });
 
   test("an app's site must be a whole https address, and people only go back to one of them", () => {
     assert.equal(parseOrigin("https://app.example.org"), "https://app.example.org");
@@ -106,7 +80,7 @@ export default function (tests: Tests) {
     const carry = started.headers.getSetCookie().map((line) => line.split(";")[0]).find((pair) => pair.startsWith("__Host-chancela_return="));
     const ana = await signIn(app, google, "ana@example.org", {}, carry);
     assert.equal(ana.location, login.pathname + login.search, "after signing in, on to the app sign-in");
-    assert.equal(ana.shared, null, "no app shares a domain with this address: no shared cookie");
+    assert(ana.setCookies.every((line) => !line.includes("Domain=")), "every cookie stays on Chancela's own address");
     assert(ana.setCookies.some((line) => line.startsWith("__Host-chancela_return=;")), "the way back is forgotten");
 
     // 3. Signed in, they are sent to the app with a one-time code.
@@ -248,8 +222,8 @@ export default function (tests: Tests) {
     assert.equal((await check(app, portal.credential, {})).body, { valid: false, next: null, login_url: null }, "and no default either");
     assert.equal((await panel(app, root, "PATCH", path, { origins: [`${PORTAL}/some/page`, "http://localhost:3000", PORTAL] })).status, 200);
     const now = await listed();
-    assert.equal([now.apps[0].origins, now.apps[0].sharedCookie], [["http://localhost:3000", PORTAL], false], "stored as sites, once each");
-    assert.equal([now.sso.cookieName, now.sso.cookieDomain, now.sso.suspicious, now.sso.origin], [SHARED_COOKIE, null, false, await ownOrigin(app)]);
+    assert.equal(now.apps[0].origins, ["http://localhost:3000", PORTAL], "stored as sites, once each");
+    assert.equal(now.sso, { origin: await ownOrigin(app) });
 
     const bad = await panel(app, root, "PATCH", path, { origins: ["http://portal.example.com"] });
     assert.equal([bad.status, bad.body.error, bad.body.key], [422, "invalid_origin", "http://portal.example.com"]);
@@ -278,10 +252,10 @@ export default function (tests: Tests) {
     assert.equal([over.status, over.location], [429, null]);
   });
 
-  // The test runtime answers at 127.0.0.1, where no cookie can be shared, so
-  // the shared cookie is followed here on the same functions and a real
-  // SQLite database, with Chancela at an address of its own.
-  test("an app on the same domain: signing in sets the shared cookie, any app may check it, signing out ends it", async () => {
+  // `checkSession` on its own, with Chancela at an address of its own and apps
+  // under the same domain: signing in sets no cookie for the parent domain, and
+  // a token without an app (what the removed shared cookie held) opens nothing.
+  test("signing in sets cookies for Chancela's own address only, and a token belongs to one app", async () => {
     const db = memoryDb();
     const now = Date.now();
     await db.batch([
@@ -297,54 +271,53 @@ export default function (tests: Tests) {
     const claims = { iss: "https://accounts.google.com", aud: CLIENT_ID, exp: Math.floor(now / 1000) + 300, nonce: "nonce", sub: "sub-ana", email: "ana@example.org", email_verified: true };
     const http: Http = { fetch: async () => Response.json({ id_token: `${encode({})}.${encode(claims)}.signature` }) };
     const config = { ok: true as const, clientId: CLIENT_ID, clientSecret: "secret", rootEmail: ROOT };
-    const signInAt = (host: string) => finishGoogle(
-      new Request(`https://${host}/auth/google/callback?code=c&state=state`, { headers: { Cookie: "__Host-chancela_oauth=state.nonce.verifier" } }), config, db, http,
-    );
 
-    const answer = await signInAt("chancela.example.org");
+    const answer = await finishGoogle(
+      new Request("https://chancela.example.org/auth/google/callback?code=c&state=state", { headers: { Cookie: "__Host-chancela_oauth=state.nonce.verifier" } }), config, db, http,
+    );
     assert.equal([answer.status, answer.headers.get("Location")], [302, "/"]);
     const lines = answer.headers.getSetCookie();
     const session = lines.find((line) => line.startsWith("__Host-chancela_session="))!;
-    const shared = lines.find((line) => line.startsWith(`${SHARED_COOKIE}=`))!;
-    assert(shared, "the shared cookie is set");
-    assert.equal(shared.split("; ").slice(1), ["Path=/", "Max-Age=43200", "Secure", "SameSite=Lax", "HttpOnly", "Domain=example.org"]);
-    assert(!session.includes("Domain="), "the panel's own cookie stays on Chancela's address alone");
-    const token = shared.split(";")[0].split("=")[1];
-    assert(token !== session.split(";")[0].split("=")[1], "and it is another token");
+    assert(session, "the panel's session is set");
+    assert(lines.every((line) => line.startsWith("__Host-") && !line.includes("Domain=")), "and nothing reaches the apps under example.org by itself");
+    assert.equal((await db.query("SELECT 1 FROM session_tokens")).length, 0, "no token for the apps exists before one asks");
 
     const appRow = (id: string) => ({ id, name: id }) as AppRow;
     const readsRole = new Map([["role", { read: true, write: false }]]);
-    const seen = await checkSession(db, token, appRow("app_site"), readsRole, ROOT);
-    assert.equal([seen?.email, seen?.props, seen?.token], ["ana@example.org", { role: "user" }, undefined], "who it is, with the props the app may read, and nothing to store");
-    assert.equal((await checkSession(db, token, appRow("app_far"), new Map(), ROOT))?.props, {}, "any registered app may check it, each with its own permissions");
-    assert.equal(await checkSession(db, session.split(";")[0].split("=")[1], appRow("app_site"), readsRole, ROOT), null, "the panel's token is not accepted from an app");
+    const sessionToken = session.split(";")[0].split("=")[1];
+    const [{ token_hash: sessionHash }] = await db.query<{ token_hash: string }>("SELECT token_hash FROM sessions");
+    const { sha256Hex } = await import("./security.ts");
+
+    // A token stored without an app, as the removed shared cookie's were, opens nothing for anyone.
+    await db.query("INSERT INTO session_tokens (token_hash, session_hash, app_id, created_at) VALUES (?, ?, NULL, ?)", await sha256Hex("orphan".repeat(8)), sessionHash, now);
+    assert.equal(await checkSession(db, "orphan".repeat(8), appRow("app_site"), readsRole, ROOT), null);
+    assert.equal(await checkSession(db, "orphan".repeat(8), appRow("app_far"), new Map(), ROOT), null);
+    assert.equal(await checkSession(db, sessionToken, appRow("app_site"), readsRole, ROOT), null, "the panel's token is not accepted from an app");
     assert.equal(await checkSession(db, "x".repeat(43), appRow("app_site"), readsRole, ROOT), null);
 
-    // A code past its minute is refused; one in time works, once.
-    const [{ session_hash: sessionHash }] = await db.query<{ session_hash: string }>("SELECT session_hash FROM session_tokens");
-    const { sha256Hex } = await import("./security.ts");
+    // A code past its minute is refused; one in time works, once, and only for its app.
     await db.batch([
-      ["INSERT INTO login_codes (code_hash, session_hash, app_id, expires_at) VALUES (?, ?, 'app_far', ?)", await sha256Hex("late".repeat(11)), sessionHash, now - 1],
-      ["INSERT INTO login_codes (code_hash, session_hash, app_id, expires_at) VALUES (?, ?, 'app_far', ?)", await sha256Hex("good".repeat(11)), sessionHash, now + 60_000],
+      ["INSERT INTO login_codes (code_hash, session_hash, app_id, expires_at) VALUES (?, ?, 'app_site', ?)", await sha256Hex("late".repeat(11)), sessionHash, now - 1],
+      ["INSERT INTO login_codes (code_hash, session_hash, app_id, expires_at) VALUES (?, ?, 'app_site', ?)", await sha256Hex("good".repeat(11)), sessionHash, now + 60_000],
     ]);
-    assert.equal(await checkSession(db, "late".repeat(11), appRow("app_far"), new Map(), ROOT), null, "an expired code");
-    const traded = await checkSession(db, "good".repeat(11), appRow("app_far"), new Map(), ROOT);
-    assert(traded?.token && traded.email === "ana@example.org");
-    assert.equal(await checkSession(db, "good".repeat(11), appRow("app_far"), new Map(), ROOT), null);
+    assert.equal(await checkSession(db, "late".repeat(11), appRow("app_site"), readsRole, ROOT), null, "an expired code");
+    assert.equal(await checkSession(db, "good".repeat(11), appRow("app_far"), new Map(), ROOT), null, "another app cannot trade it");
+    const traded = await checkSession(db, "good".repeat(11), appRow("app_site"), readsRole, ROOT);
+    assert.equal([traded?.email, traded?.props], ["ana@example.org", { role: "user" }], "who it is, with the props the app may read");
+    const issued = traded?.token ?? "";
+    assert(issued !== "" && issued !== sessionToken, "a token of its own, not the panel's");
+    assert.equal(await checkSession(db, "good".repeat(11), appRow("app_site"), readsRole, ROOT), null, "the code is spent");
+    assert.equal((await checkSession(db, issued, appRow("app_site"), readsRole, ROOT))?.token, undefined, "the token works, and there is nothing new to store");
+    assert.equal(await checkSession(db, issued, appRow("app_far"), new Map(), ROOT), null, "only for the app it was issued to");
 
     // A user who stops being active is refused at the next check, whatever the session says.
     await db.query("UPDATE users SET active = 0 WHERE email = 'ana@example.org'");
-    assert.equal(await checkSession(db, token, appRow("app_site"), readsRole, ROOT), null);
+    assert.equal(await checkSession(db, issued, appRow("app_site"), readsRole, ROOT), null);
     await db.query("UPDATE users SET active = 1 WHERE email = 'ana@example.org'");
-    assert((await checkSession(db, token, appRow("app_site"), readsRole, ROOT)) !== null);
+    assert((await checkSession(db, issued, appRow("app_site"), readsRole, ROOT)) !== null);
 
     await endSession(db, new Request("https://chancela.example.org/", { headers: { Cookie: session.split(";")[0] } }));
-    assert.equal(await checkSession(db, token, appRow("app_site"), readsRole, ROOT), null, "signed out: the shared token is dead");
-    assert.equal(await checkSession(db, traded!.token!, appRow("app_far"), new Map(), ROOT), null, "and so is the app's");
+    assert.equal(await checkSession(db, issued, appRow("app_site"), readsRole, ROOT), null, "signed out: the app's token is dead");
     assert.equal((await db.query("SELECT 1 FROM session_tokens")).length, 0);
-
-    // Where no app shares the domain, no shared cookie is set.
-    const elsewhere = await signInAt("chancela.another.net");
-    assert(!elsewhere.headers.getSetCookie().some((line) => line.startsWith(`${SHARED_COOKIE}=`)));
   });
 }

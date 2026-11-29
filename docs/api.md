@@ -58,7 +58,7 @@ The whole sign-in for your app, in one call. Send whatever token you have and wh
 
 | Field | |
 |---|---|
-| `token` | What you have: the shared cookie's value, your own cookie's value, or the `chancela_code` that just arrived in the address. May be missing or `null`. |
+| `token` | What you have: your own cookie's value, or the `chancela_code` that just arrived in the address. May be missing or `null`. |
 | `return_url` | Where the person should land after signing in: usually the address they asked for. Must be on one of your app's registered sites. Optional: without it, the front page of your first registered site. |
 
 The one field to act on is **`next`**: an address to send the person to, or `null` when there is nothing to do.

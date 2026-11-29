@@ -40,8 +40,8 @@ export function scenario({ test }: Tests, name: string, run: (app: App, google: 
 const cookieOf = (response: Response, name: string) =>
   response.headers.getSetCookie().map((line) => line.split(";")[0]).find((pair) => pair.startsWith(`${name}=`) && pair.length > name.length + 1) ?? null;
 
-/** `shared` is the cookie for the apps on the same domain, if one was set; `setCookies` are the raw lines of the last answer. */
-export type SignIn = { cookie: string | null; location: string | null; shared: string | null; setCookies: string[] };
+/** `setCookies` are the raw lines of the last answer. */
+export type SignIn = { cookie: string | null; location: string | null; setCookies: string[] };
 
 /**
  * Goes through both steps of the Google sign-in as `email`. `cookie` is the
@@ -59,8 +59,7 @@ export async function signIn(app: App, google: Google, email: string, claims: Re
   const state = "state" in claims ? String(claims.state) : authorize.searchParams.get("state");
   const end = await app.fetch(`/auth/google/callback?code=test-code&state=${state}`, { headers: { Cookie: [oauth, carried].filter(Boolean).join("; ") } });
   return {
-    cookie: cookieOf(end, "__Host-chancela_session"), location: end.headers.get("Location"),
-    shared: cookieOf(end, "__Secure-chancela-public-session-token"), setCookies: end.headers.getSetCookie(),
+    cookie: cookieOf(end, "__Host-chancela_session"), location: end.headers.get("Location"), setCookies: end.headers.getSetCookie(),
   };
 }
 

@@ -328,14 +328,14 @@ async function showApps() {
         h("td", {}, app.hasCredential ? h("code", {}, `${app.keyPrefix}…`) : badge(t("apps.no_credential"), "warn")),
         h("td", {}, POWERS.filter((power) => app.powers[power]).map((power) => badge(t(`apps.power.${power}`), power === "delete" ? "danger" : "")),
           ` ${t("apps.keys_count", { count: Object.keys(app.permissions).length })}`,
-          app.origins.length ? [" ", badge(t(app.sharedCookie ? "apps.badge.shared" : "apps.badge.redirect"))] : null),
+          app.origins.length ? [" ", badge(t("apps.badge.signin"))] : null),
         h("td", { class: "actions" }, button(t("common.edit"), () => editApp(app, data.sso)))))
         : h("tr", {}, h("td", { colSpan: 4, class: "muted" }, t("apps.none"))))));
 }
 
-/** What an app's backend runs on every request: the same few lines for both ways of signing in. */
+/** What an app's backend runs on every request. */
 const snippet = (sso) => `// On every request, in your app's backend:
-const token = query.chancela_code ?? cookies["chancela_app_session"] ?? cookies["${sso.cookieName}"];
+const token = query.chancela_code ?? cookies["chancela_app_session"];
 const answer = await fetch("${sso.origin}/api/v1/sessions/resolve", {
   method: "POST",
   headers: { Authorization: "Bearer " + CHANCELA_KEY, "Content-Type": "application/json" },
@@ -407,8 +407,6 @@ async function editApp(app, sso) {
       h("h3", {}, t("apps.signin")),
       h("p", { class: "muted" }, t("apps.signin_hint")),
       field(t("apps.origins"), origins, t("apps.origins_hint")),
-      h("p", { class: "muted" }, sso.cookieDomain ? t("apps.shared_cookie", { domain: sso.cookieDomain }) : t("apps.shared_cookie_none")),
-      sso.suspicious ? notice(t("apps.shared_cookie_warning", { domain: sso.cookieDomain }), "warn") : null,
       h("div", { class: "buttons" }, h("button", { type: "submit", class: "primary" }, t("common.save")))),
     h("section", { class: "card" },
       h("h3", {}, t("apps.snippet")),

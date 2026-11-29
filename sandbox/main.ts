@@ -12,7 +12,7 @@ import { adminPage, appLoginErrorPage, loginPage, notFoundPage, profilePage } fr
 import { photoResponse } from "./photos.ts";
 import { clientAddress, cookie, isOwnRequest, redirect, withSecurityHeaders } from "./security.ts";
 import { clearSessionCookie, endSession, expiredSessionsStatement, viewerOf } from "./sessions.ts";
-import { clearReturnCookie, clearSharedCookies, ssoCleanupStatements, startAppLogin } from "./sso.ts";
+import { clearReturnCookie, ssoCleanupStatements, startAppLogin } from "./sso.ts";
 import { cleanupStatement } from "./throttle.ts";
 import { loadUser } from "./users.ts";
 
@@ -94,7 +94,7 @@ export default function main({ server, databases, secrets, http, cron }: Deps) {
     await endSession(db(), request);
     if (viewer) await recordAudit(db(), { type: "user", id: viewer.email, ip: clientAddress(request) }, "login.ended", viewer.email);
     const headers = new Headers();
-    for (const cleared of [clearSessionCookie(), clearReturnCookie(), ...clearSharedCookies(new URL(request.url).hostname)]) headers.append("Set-Cookie", cleared);
+    for (const cleared of [clearSessionCookie(), clearReturnCookie()]) headers.append("Set-Cookie", cleared);
     return new Response(null, { status: 204, headers });
   });
 

@@ -78,7 +78,7 @@ npm run dev
 
 `npm run dev` needs the four settings on your machine too. Run `npm run secret set NAME` for each one; the value is typed at a hidden prompt and stored in `.dev.vars`, which Git ignores. Add `http://localhost:3000/auth/google/callback` to the redirect URIs of your Google client. Publishing from a terminal, running as a Linux service and updating the template are in [redoma/README.md](redoma/README.md).
 
-Behind your own proxy (Linux), the address Chancela sees must be the public one. Otherwise Google refuses the redirect URI and no shared cookie is set for the apps.
+Behind your own proxy (Linux), the address Chancela sees must be the public one. Otherwise Google refuses the redirect URI.
 
 ## License
 

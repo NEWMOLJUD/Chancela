@@ -9,7 +9,7 @@ import {
 } from "./schema.ts";
 import { clientAddress, isObject, isOwnRequest, normalizeEmail, readObject } from "./security.ts";
 import { viewerOf, type Viewer } from "./sessions.ts";
-import { hostsOf, looksPublicSuffix, MAX_ORIGINS, parseOrigin, SHARED_COOKIE, sharedCookieDomain } from "./sso.ts";
+import { MAX_ORIGINS, parseOrigin } from "./sso.ts";
 import {
   createUserStatements, deleteUserStatements, loadUser, rootState, setActiveStatements, touchStatement, USER_COLUMNS, type UserRow,
 } from "./users.ts";
@@ -171,13 +171,11 @@ export function registerAdmin(route: Route, db: () => Database, rootEmail: () =>
 
   // ---- Apps -----------------------------------------------------------------
 
-  // `sharedCookie` says whether this app, at one of its sites, receives the
-  // shared cookie of a sign-in made at `host` (where the panel is open now).
-  const appView = (app: AppRow, permissions: unknown[], origins: string[], host: string) => ({
+  const appView = (app: AppRow, permissions: unknown[], origins: string[]) => ({
     id: app.id, name: app.name, keyPrefix: app.key_prefix, hasCredential: app.key_hash !== null,
     powers: { list: app.can_list === 1, create: app.can_create === 1, deactivate: app.can_deactivate === 1, delete: app.can_delete === 1 },
     permissions: Object.fromEntries(permissionsFromRows(permissions)), createdAt: app.created_at, rotatedAt: app.rotated_at,
-    origins, sharedCookie: sharedCookieDomain(host, hostsOf(origins)) !== null,
+    origins,
   });
 
   const appName = (value: unknown): string | null => {
@@ -185,20 +183,17 @@ export function registerAdmin(route: Route, db: () => Database, rootEmail: () =>
     return name.length >= 1 && name.length <= 60 ? name : null;
   };
 
-  // `sso` is what the sign-in for the apps looks like from the address the
-  // panel is open at: the shared cookie and the domain it is set for, if any.
+  // `sso.origin` is the address the apps call, as the panel is open at it now.
   route("GET", "/api/admin/apps", admin(async (_call, request) => {
     const [apps, permissions, origins] = await db().batch([
       [`SELECT ${APP_COLUMNS} FROM apps ORDER BY name`],
       ["SELECT app_id, key, can_read, can_write FROM app_permissions"],
       ["SELECT app_id, origin FROM app_origins ORDER BY origin"],
     ]);
-    const { hostname, origin } = new URL(request.url);
     const of = (app: AppRow) => origins.filter((row) => row.app_id === app.id).map((row) => row.origin as string);
-    const cookieDomain = sharedCookieDomain(hostname, hostsOf(origins.map((row) => row.origin as string)));
     return Response.json({
-      apps: (apps as AppRow[]).map((app) => appView(app, permissions.filter((row) => row.app_id === app.id), of(app), hostname)),
-      sso: { origin, cookieName: SHARED_COOKIE, cookieDomain, suspicious: cookieDomain !== null && looksPublicSuffix(cookieDomain) },
+      apps: (apps as AppRow[]).map((app) => appView(app, permissions.filter((row) => row.app_id === app.id), of(app))),
+      sso: { origin: new URL(request.url).origin },
     });
   }));
 

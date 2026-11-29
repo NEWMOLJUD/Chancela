@@ -90,8 +90,8 @@ const MIGRATIONS = [
     PRIMARY KEY (app_id, origin)
   )`,
   // Tokens the apps check, each hanging from a session (`session_hash` is
-  // `sessions.token_hash`) and valid only while that session exists. Without
-  // `app_id` it is the one in the shared cookie; with it, only that app may use it.
+  // `sessions.token_hash`) and valid only while that session exists, and only
+  // for the app in `app_id`.
   `CREATE TABLE session_tokens (
     token_hash TEXT PRIMARY KEY,
     session_hash TEXT NOT NULL,
@@ -106,6 +106,9 @@ const MIGRATIONS = [
     app_id TEXT NOT NULL,
     expires_at INTEGER NOT NULL
   )`,
+  // The shared cookie for the apps under the same parent domain was removed:
+  // its tokens were the rows without an app. Nothing accepts them any more.
+  "DELETE FROM session_tokens WHERE app_id IS NULL",
 ];
 
 /** The one database of Chancela. */

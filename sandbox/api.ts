@@ -154,8 +154,8 @@ export function registerApi(route: Route, db: () => Database, rootEmail: () => s
   }));
 
   // The whole sign-in for an app, in one call. It sends whatever token it has
-  // (the shared cookie, its own cookie, or the code that just arrived in the
-  // address) and where the person is. The answer is who they are, or the
+  // (its own cookie, or the code that just arrived in the address) and where
+  // the person is. The answer is who they are, or the
   // address to send them to so they sign in and come back. `next` is the one
   // field the app has to look at: where to send the person now, or null when
   // there is nothing to do; `set_cookie` comes with it when a code was traded.
