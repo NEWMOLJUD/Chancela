@@ -8,7 +8,7 @@ O Chancela é um **hub de usuários de uma organização**: um cadastro central 
 
 É um template white-label, como o [Gatefold](https://github.com/NEWMOLJUD/Gatefold): cada organização cria o seu repositório a partir dele, troca a marca e publica. É construído sobre o Redoma (funciona em Cloudflare Workers e em Linux; essa parte é do Redoma e fica fora deste plano).
 
-O Chancela **não faz login para os outros apps**. Ele é um diretório: cada app autentica as pessoas por conta própria e pergunta ao Chancela "quais são os props deste e-mail?".
+O Chancela é um diretório e, desde a segunda versão, também **faz login para os outros apps** (seção 3.9): quem entrou aqui está dentro deles também. Um app que prefira o próprio login continua podendo só perguntar "quais são os props deste e-mail?".
 
 ## 2. Decisões (da entrevista)
 
@@ -130,9 +130,19 @@ Todas as telas (login, "sem acesso", painel do administrador, perfil, erros) exi
 - **O que não é traduzido:** o que o administrador digita (nomes e descrições das props, nomes dos apps) aparece como foi escrito.
 - Datas e números seguem o formato do idioma escolhido.
 
+### 3.9 Login para os outros apps
+
+Quem entrou no Chancela está dentro dos outros apps também, e sair do Chancela tira a pessoa deles. A parte difícil fica no Chancela; o backend do app faz **uma chamada**, igual nos dois casos: `POST /api/v1/sessions/check` com o que tiver em mãos (`token`) e o endereço em que a pessoa está (`return_url`). A resposta é quem ela é (e-mail e os props que o app pode ler) ou a `login_url` para onde mandá-la.
+
+- **Sites de cada app.** No painel, o administrador lista os sites do app (`https://app.example.org`). As pessoas só são devolvidas a esses.
+- **Mesmo domínio pai.** Ao entrar, o navegador recebe o cookie `__Secure-chancela-public-session-token`, válido para a parte do endereço que o Chancela tem em comum com os apps cadastrados (no mínimo dois rótulos, o mais estreito possível; sem app em comum, não há cookie). O token dele é outro, não o do painel.
+- **Outro domínio.** Cookie não atravessa domínios: o app manda a pessoa para a `login_url`, ela entra (ou já está dentro) e volta com um código de uso único (60 segundos, só daquele app) no endereço. O mesmo `sessions/check` troca o código por um token do app.
+- **Tudo pendurado na sessão.** Os dois tokens só valem enquanto existir a sessão de onde saíram (`session_tokens` e `login_codes` apontam para `sessions`): sair, expirar, desativar ou apagar o usuário encerra tudo na hora, sem precisar avisar ninguém.
+- **Limite conhecido.** Para ser simples, o app não guarda nada entre mandar a pessoa e recebê-la; isso deixa alguém fazer outra pessoa entrar na conta errada (está no `SECURITY.md` e no `API.md`, com o jeito de fechar).
+
 ## 4. Escolhas do plano (propostas, revisáveis)
 
-- **Um banco**, `chancela`, com as tabelas `users` (email PK, is_admin, authorized_by_environment, active, google_sub, datas), `user_props` (email, key, value em JSON — **uma linha por chave**), `schema_keys`, `apps`, `app_permissions` (app, key, can_read, can_write), `sessions`, `audit`.
+- **Um banco**, `chancela`, com as tabelas `users` (email PK, is_admin, authorized_by_environment, active, google_sub, datas), `user_props` (email, key, value em JSON — **uma linha por chave**), `schema_keys`, `apps`, `app_permissions` (app, key, can_read, can_write), `sessions`, `audit`, e, para o login dos outros apps, `app_origins`, `session_tokens` e `login_codes`.
 - **Uma linha por chave de props**, e não um JSON único por usuário: dois apps escrevendo chaves diferentes ao mesmo tempo não apagam o trabalho um do outro.
 - **Vínculo com a conta Google**: no primeiro login guarda-se o identificador da conta (`sub`); se depois o mesmo e-mail aparecer com outra conta, o login é recusado até um administrador liberar. Protege contra e-mail reaproveitado.
 - **Ler e escrever são caixas independentes** por prop. Um app pode ter só escrita em uma prop (grava sem enxergar o valor atual); a resposta de uma escrita devolve apenas as props que ele pode ler.
@@ -160,7 +170,7 @@ Todas as telas (login, "sem acesso", painel do administrador, perfil, erros) exi
 ## 6. Fora da primeira versão
 
 - Outros tipos de login (`CHANCELA_INTERNAL_AUTH_TYPE` diferente de `google`).
-- Login único para outros apps (OAuth2/OpenID Connect).
+- Login único completo no padrão OAuth2/OpenID Connect, e sair de tudo a partir de um app. (O login para os outros apps existe, mais simples: seção 3.9.)
 - Usuário editando os próprios props.
 - Outros idiomas além dos três; tradução das descrições das props.
 - Objetos aninhados no esquema; edição em lote; importação/exportação.

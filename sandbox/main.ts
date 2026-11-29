@@ -8,17 +8,19 @@ import { openDb } from "./db.ts";
 import { callbackUrl, finishGoogle, startGoogle } from "./google.ts";
 import { isLanguage, LANGUAGE_COOKIE, pickLanguage, translator } from "./i18n.ts";
 import { DEFAULT_LANGUAGE } from "./label.ts";
-import { adminPage, loginPage, notFoundPage, profilePage } from "./pages.ts";
+import { adminPage, appLoginErrorPage, loginPage, notFoundPage, profilePage } from "./pages.ts";
 import { photoResponse } from "./photos.ts";
 import { clientAddress, cookie, isOwnRequest, redirect, withSecurityHeaders } from "./security.ts";
 import { clearSessionCookie, endSession, expiredSessionsStatement, viewerOf } from "./sessions.ts";
+import { clearReturnCookie, clearSharedCookies, ssoCleanupStatements, startAppLogin } from "./sso.ts";
 import { cleanupStatement } from "./throttle.ts";
 import { loadUser } from "./users.ts";
 
 // Chancela: the user directory of an organization. People are identified by
 // e-mail and each has props (a JSON whose format the administration defines).
 // The organization's other systems read and, when allowed, change those props
-// through the API, each with its own credential and permissions per key.
+// through the API, each with its own credential and permissions per key, and
+// can accept the sign-in people made here instead of having one of their own.
 //
 // This file only wires the routes; each subject has its own module.
 
@@ -82,12 +84,18 @@ export default function main({ server, databases, secrets, http, cron }: Deps) {
   route("GET", "/auth/google/start", (request) => startGoogle(request, readConfig(secrets)));
   route("GET", "/auth/google/callback", (request) => finishGoogle(request, readConfig(secrets), db(), http));
 
+  // Where an app sends a person to sign in; they go back to it with a one-time code.
+  route("GET", "/auth/app/start", (request) =>
+    startAppLogin(request, db(), rootEmail(), (error, status) => appLoginErrorPage(frame(request), error, status)));
+
   route("POST", "/auth/logout", async (request) => {
     if (!isOwnRequest(request)) return Response.json({ error: "bad_origin" }, { status: 403 });
     const viewer = await viewerOf(db(), request, rootEmail());
     await endSession(db(), request);
     if (viewer) await recordAudit(db(), { type: "user", id: viewer.email, ip: clientAddress(request) }, "login.ended", viewer.email);
-    return new Response(null, { status: 204, headers: { "Set-Cookie": clearSessionCookie() } });
+    const headers = new Headers();
+    for (const cleared of [clearSessionCookie(), clearReturnCookie(), ...clearSharedCookies(new URL(request.url).hostname)]) headers.append("Set-Cookie", cleared);
+    return new Response(null, { status: 204, headers });
   });
 
   // ---- The panel's routes and the apps' API -------------------------------------
@@ -101,6 +109,6 @@ export default function main({ server, databases, secrets, http, cron }: Deps) {
   // ---- Housekeeping -------------------------------------------------------------
 
   cron.schedule("0 3 * * *", async (time) => {
-    await db().batch([expiredSessionsStatement(time.getTime()), cleanupStatement(time.getTime())]);
+    await db().batch([expiredSessionsStatement(time.getTime()), ...ssoCleanupStatements(time.getTime()), cleanupStatement(time.getTime())]);
   });
 }

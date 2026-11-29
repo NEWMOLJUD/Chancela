@@ -327,18 +327,33 @@ async function showApps() {
         h("td", {}, app.name),
         h("td", {}, app.hasCredential ? h("code", {}, `${app.keyPrefix}…`) : badge(t("apps.no_credential"), "warn")),
         h("td", {}, POWERS.filter((power) => app.powers[power]).map((power) => badge(t(`apps.power.${power}`), power === "delete" ? "danger" : "")),
-          ` ${t("apps.keys_count", { count: Object.keys(app.permissions).length })}`),
-        h("td", { class: "actions" }, button(t("common.edit"), () => editApp(app)))))
+          ` ${t("apps.keys_count", { count: Object.keys(app.permissions).length })}`,
+          app.origins.length ? [" ", badge(t(app.sharedCookie ? "apps.badge.shared" : "apps.badge.redirect"))] : null),
+        h("td", { class: "actions" }, button(t("common.edit"), () => editApp(app, data.sso)))))
         : h("tr", {}, h("td", { colSpan: 4, class: "muted" }, t("apps.none"))))));
 }
 
-async function editApp(app) {
+/** What an app's backend runs on every request: the same few lines for both ways of signing in. */
+const snippet = (sso) => `// On every request, in your app's backend:
+const token = query.chancela_code ?? cookies["app_session"] ?? cookies["${sso.cookieName}"];
+const answer = await fetch("${sso.origin}/api/v1/sessions/check", {
+  method: "POST",
+  headers: { Authorization: "Bearer " + CHANCELA_KEY, "Content-Type": "application/json" },
+  body: JSON.stringify({ token, return_url: currentUrl }),
+}).then((response) => response.json());
+if (!answer.valid) return redirect(answer.login_url);
+if (answer.token) setCookie("app_session", answer.token); // HttpOnly; Secure; SameSite=Lax
+// answer.email and answer.props: the person is signed in.`;
+
+async function editApp(app, sso) {
   const schema = await call("GET", "/api/admin/schema");
   if (!schema.ok) return root.replaceChildren(notice(problem(schema.data)));
   const path = `/api/admin/apps/${encodeURIComponent(app.id)}`;
   const message = h("div");
   const name = h("input", { type: "text", required: true, maxLength: 60, value: app.name });
   const powers = Object.fromEntries(POWERS.map((power) => [power, h("input", { type: "checkbox", checked: app.powers[power] })]));
+  const origins = h("textarea", { rows: 3, value: app.origins.join("\n"), placeholder: "https://app.example.org", spellcheck: false });
+  const code = snippet(sso);
   const writeWarning = notice(t("apps.write_warning"), "warn");
   const boxes = schema.data.keys.map((def) => ({
     key: def.key,
@@ -366,6 +381,7 @@ async function editApp(app) {
       name: name.value,
       powers: Object.fromEntries(POWERS.map((power) => [power, powers[power].checked])),
       permissions: Object.fromEntries(boxes.map((box) => [box.key, { read: box.read.checked, write: box.write.checked }])),
+      origins: origins.value.split("\n").map((line) => line.trim()).filter(Boolean),
     });
     result.ok ? show() : message.replaceChildren(notice(problem(result.data)));
   };
@@ -389,7 +405,17 @@ async function editApp(app) {
       h("h3", {}, t("apps.powers")),
       h("p", { class: "muted" }, t("apps.powers_hint")),
       POWERS.map((power) => check(t(`apps.power.${power}`), powers[power], t(`apps.power.${power}_hint`))),
+      h("h3", {}, t("apps.signin")),
+      h("p", { class: "muted" }, t("apps.signin_hint")),
+      field(t("apps.origins"), origins, t("apps.origins_hint")),
+      h("p", { class: "muted" }, sso.cookieDomain ? t("apps.shared_cookie", { domain: sso.cookieDomain }) : t("apps.shared_cookie_none")),
+      sso.suspicious ? notice(t("apps.shared_cookie_warning", { domain: sso.cookieDomain }), "warn") : null,
       h("div", { class: "buttons" }, h("button", { type: "submit", class: "primary" }, t("common.save")))),
+    h("section", { class: "card" },
+      h("h3", {}, t("apps.snippet")),
+      h("p", { class: "muted" }, t("apps.snippet_hint")),
+      h("pre", { class: "secret" }, code),
+      h("div", { class: "buttons" }, button(t("apps.copy"), () => navigator.clipboard?.writeText(code)))),
     h("section", { class: "card" },
       h("h3", {}, t("apps.credential")),
       h("p", {}, app.hasCredential ? [h("code", {}, `${app.keyPrefix}…`), ` ${t("apps.rotated_at", { date: when(app.rotatedAt ?? app.createdAt) })}`] : t("apps.no_credential")),

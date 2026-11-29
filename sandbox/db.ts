@@ -83,6 +83,29 @@ const MIGRATIONS = [
     type TEXT NOT NULL,
     data BLOB NOT NULL
   )`,
+  // Sign-in for the other apps. Each app lists the sites (origins) it runs on.
+  `CREATE TABLE app_origins (
+    app_id TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    PRIMARY KEY (app_id, origin)
+  )`,
+  // Tokens the apps check, each hanging from a session (`session_hash` is
+  // `sessions.token_hash`) and valid only while that session exists. Without
+  // `app_id` it is the one in the shared cookie; with it, only that app may use it.
+  `CREATE TABLE session_tokens (
+    token_hash TEXT PRIMARY KEY,
+    session_hash TEXT NOT NULL,
+    app_id TEXT,
+    created_at INTEGER NOT NULL
+  )`,
+  "CREATE INDEX session_tokens_by_session ON session_tokens (session_hash)",
+  // One-time codes that carry a sign-in to an app on another domain.
+  `CREATE TABLE login_codes (
+    code_hash TEXT PRIMARY KEY,
+    session_hash TEXT NOT NULL,
+    app_id TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  )`,
 ];
 
 /** The one database of Chancela. */

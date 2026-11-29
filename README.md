@@ -4,7 +4,7 @@
 
 Chancela is a white-label template: every organization creates its own repository from it, changes the brand and publishes it. It is built with [Redoma](redoma/README.md) and runs on Cloudflare Workers (the free plan is enough) or on a Linux server.
 
-Chancela **does not sign people in to your other apps**. It is a directory: each app authenticates people on its own and then asks Chancela "what are the props of this e-mail?".
+Chancela is a directory, and it can also **sign people in to your other apps**: someone who signed in here is signed in to them too, whether they are on the same domain or on another. An app that prefers its own sign-in keeps it and only asks Chancela "what are the props of this e-mail?".
 
 - **Panel** for administrators: users, the schema of the props, the apps and their permissions, and an audit log.
 - **Per-key permissions**: for every app and every prop, two independent boxes, *read* and *write*. Nothing is allowed by default.
@@ -83,9 +83,10 @@ npm run dev
 
 - **No backups.** Chancela keeps no copy of what is deleted. Prefer "deactivate" whenever it is enough.
 - **Personal data.** Deleting a user is final, but the audit log keeps their e-mail. Decide your organization's policy.
-- **Behind your own proxy** (Linux), the address Chancela sees must be the public one, or Google will refuse the redirect URI.
+- **Behind your own proxy** (Linux), the address Chancela sees must be the public one, or Google will refuse the redirect URI and the apps will get no shared cookie.
 - **Spanish** was translated by an AI agent. Have a fluent person review `sandbox/i18n/es.ts` before real use.
-- **Not in this version:** other kinds of sign-in, single sign-on for your apps, users editing their own props, nested props, bulk edits, import and export, webhooks, and a way to receive new versions of this template without redoing your brand.
+- **Sign-in for your apps.** In the panel, open the app and list its sites (such as `https://app.example.org`); the code its developers need is shown right there, and explained in [API.md](API.md). Apps under the same parent domain as Chancela share a cookie, which needs a domain of your own: browsers refuse it on shared ones like `workers.dev`. Apps anywhere else send people here to sign in and receive them back. The panel says which of the two each app gets. Use the shared cookie only when every site under that domain is yours.
+- **Not in this version:** other kinds of sign-in, signing someone out of everything from an app, users editing their own props, nested props, bulk edits, import and export, webhooks, and a way to receive new versions of this template without redoing your brand.
 
 ## License
 

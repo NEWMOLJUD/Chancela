@@ -73,9 +73,13 @@ export function readCookie(request: Request, name: string): string | null {
   return null;
 }
 
-/** A `Set-Cookie` value. `maxAge` 0 removes the cookie. */
-export function cookie(name: string, value: string, maxAge: number, httpOnly = true): string {
-  return `${name}=${value}; Path=/; Max-Age=${maxAge}; Secure; SameSite=Lax${httpOnly ? "; HttpOnly" : ""}`;
+/**
+ * A `Set-Cookie` value. `maxAge` 0 removes the cookie. With `domain`, the
+ * cookie also reaches the other sites under that domain (never possible for a
+ * `__Host-` cookie).
+ */
+export function cookie(name: string, value: string, maxAge: number, httpOnly = true, domain?: string): string {
+  return `${name}=${value}; Path=/; Max-Age=${maxAge}; Secure; SameSite=Lax${httpOnly ? "; HttpOnly" : ""}${domain ? `; Domain=${domain}` : ""}`;
 }
 
 /** The e-mail in the one form Chancela stores (trimmed, lowercase), or null if it is not an e-mail. */

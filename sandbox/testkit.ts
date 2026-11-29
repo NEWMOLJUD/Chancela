@@ -40,11 +40,16 @@ export function scenario({ test }: Tests, name: string, run: (app: App, google: 
 const cookieOf = (response: Response, name: string) =>
   response.headers.getSetCookie().map((line) => line.split(";")[0]).find((pair) => pair.startsWith(`${name}=`) && pair.length > name.length + 1) ?? null;
 
-export type SignIn = { cookie: string | null; location: string | null };
+/** `shared` is the cookie for the apps on the same domain, if one was set; `setCookies` are the raw lines of the last answer. */
+export type SignIn = { cookie: string | null; location: string | null; shared: string | null; setCookies: string[] };
 
-/** Goes through both steps of the Google sign-in as `email`. `cookie` is the session, or null if refused. */
-export async function signIn(app: App, google: Google, email: string, claims: Record<string, unknown> = {}): Promise<SignIn> {
-  const start = await app.fetch("/auth/google/start");
+/**
+ * Goes through both steps of the Google sign-in as `email`. `cookie` is the
+ * session, or null if refused. `carried` are cookies the browser already has
+ * (the way back to an app, for one).
+ */
+export async function signIn(app: App, google: Google, email: string, claims: Record<string, unknown> = {}, carried = ""): Promise<SignIn> {
+  const start = await app.fetch(`/auth/google/start${carried ? "?return=1" : ""}`);
   const authorize = new URL(start.headers.get("Location") ?? "http://missing");
   const oauth = cookieOf(start, "__Host-chancela_oauth") ?? "";
   google.claims = {
@@ -52,8 +57,29 @@ export async function signIn(app: App, google: Google, email: string, claims: Re
     nonce: authorize.searchParams.get("nonce"), sub: `sub-of-${email}`, email, email_verified: true, ...claims,
   };
   const state = "state" in claims ? String(claims.state) : authorize.searchParams.get("state");
-  const end = await app.fetch(`/auth/google/callback?code=test-code&state=${state}`, { headers: { Cookie: oauth } });
-  return { cookie: cookieOf(end, "__Host-chancela_session"), location: end.headers.get("Location") };
+  const end = await app.fetch(`/auth/google/callback?code=test-code&state=${state}`, { headers: { Cookie: [oauth, carried].filter(Boolean).join("; ") } });
+  return {
+    cookie: cookieOf(end, "__Host-chancela_session"), location: end.headers.get("Location"),
+    shared: cookieOf(end, "__Secure-chancela-public-session-token"), setCookies: end.headers.getSetCookie(),
+  };
+}
+
+/** The address the tests reach the app at (as the app itself sees it). */
+export async function ownOrigin(app: App): Promise<string> {
+  const start = await app.fetch("/auth/google/start");
+  return new URL(new URL(start.headers.get("Location") ?? "http://missing").searchParams.get("redirect_uri") ?? "http://missing").origin;
+}
+
+/**
+ * An app sends a person to sign in. `cookie` is the person's session here, if
+ * any. `code` is what goes back to the app; `carry` is the cookie that
+ * remembers the way back while they sign in.
+ */
+export async function appLogin(app: App, cookie: string | null, appId: string, returnUrl: string) {
+  const response = await app.fetch(`/auth/app/start?${new URLSearchParams({ app: appId, return: returnUrl })}`, { headers: cookie ? { Cookie: cookie } : {} });
+  const location = response.headers.get("Location");
+  const back = location?.startsWith("http") ? new URL(location) : null;
+  return { status: response.status, location, code: back?.searchParams.get("chancela_code") ?? null, carry: cookieOf(response, "__Host-chancela_return") };
 }
 
 export type Answer = { status: number; body: any };
@@ -86,10 +112,10 @@ export async function rootSession(app: App, google: Google): Promise<string> {
 }
 
 /** Creates an app with these permissions and powers; returns its id and credential. */
-export async function makeApp(app: App, cookie: string, name: string, permissions: Record<string, { read?: boolean; write?: boolean }> = {}, powers: Record<string, boolean> = {}) {
+export async function makeApp(app: App, cookie: string, name: string, permissions: Record<string, { read?: boolean; write?: boolean }> = {}, powers: Record<string, boolean> = {}, origins: string[] = []) {
   const created = await panel(app, cookie, "POST", "/api/admin/apps", { name });
   if (created.status !== 201) throw new Error(`could not create the app: ${JSON.stringify(created.body)}`);
-  const changed = await panel(app, cookie, "PATCH", `/api/admin/apps/${created.body.id}`, { permissions, powers });
+  const changed = await panel(app, cookie, "PATCH", `/api/admin/apps/${created.body.id}`, { permissions, powers, origins });
   if (changed.status !== 200) throw new Error(`could not set the permissions: ${JSON.stringify(changed.body)}`);
   return created.body as { id: string; credential: string };
 }

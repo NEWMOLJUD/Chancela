@@ -4,6 +4,7 @@ import { apiError, authenticate, type AppRow, type Permissions } from "./apps.ts
 import { auditStatement, type Actor } from "./audit.ts";
 import { defaultProps, planProps, propsStatements, type PropsError } from "./schema.ts";
 import { clientAddress, isObject, normalizeEmail, readObject } from "./security.ts";
+import { allowedReturn, checkSession, loginUrl } from "./sso.ts";
 import { DELETE_LIMIT, DELETE_WINDOW, hit, unhit } from "./throttle.ts";
 import {
   createUserStatements, deleteUserStatements, isProtected, loadUser, propsFromRows, setActiveStatements,
@@ -150,6 +151,27 @@ export function registerApi(route: Route, db: () => Database, rootEmail: () => s
     }
     await db().batch([...deleteUserStatements(user.email), auditStatement(actor, "user.deleted", user.email)]);
     return Response.json({ email: user.email, deleted: true });
+  }));
+
+  // The whole sign-in for an app, in one call. It sends whatever token it has
+  // (the shared cookie, its own cookie, or the code that just arrived in the
+  // address) and where the person is. The answer is who they are, or the
+  // address to send them to so they sign in and come back.
+  route("POST", "/api/v1/sessions/check", api(null, "", async ({ app, permissions, actor }, request) => {
+    const body = await readObject(request);
+    if (!body) return apiError(400, "invalid_body", "Send a JSON object like { \"token\": \"…\", \"return_url\": \"https://…\" }.");
+    let login: string | null = null;
+    if (body.return_url !== undefined && body.return_url !== null) {
+      const origins = await db().query<{ origin: string }>("SELECT origin FROM app_origins WHERE app_id = ?", app.id);
+      const back = allowedReturn(body.return_url, origins.map((row) => row.origin));
+      if (!back) return apiError(422, "return_url_not_allowed", "'return_url' must be an address on one of the sites registered for this app.");
+      login = loginUrl(new URL(request.url).origin, app.id, back);
+    }
+    const token = typeof body.token === "string" && /^[A-Za-z0-9_-]{20,100}$/.test(body.token) ? body.token : null;
+    const found = token ? await checkSession(db(), token, app, permissions, rootEmail()) : null;
+    if (!found) return Response.json({ valid: false, login_url: login });
+    if (found.token) await db().query(...auditStatement(actor, "login.app_exchanged", found.email));
+    return Response.json({ valid: true, ...found });
   }));
 
 }

@@ -9,6 +9,7 @@ import {
 } from "./schema.ts";
 import { clientAddress, isObject, isOwnRequest, normalizeEmail, readObject } from "./security.ts";
 import { viewerOf, type Viewer } from "./sessions.ts";
+import { hostsOf, looksPublicSuffix, MAX_ORIGINS, parseOrigin, SHARED_COOKIE, sharedCookieDomain } from "./sso.ts";
 import {
   createUserStatements, deleteUserStatements, loadUser, rootState, setActiveStatements, touchStatement, USER_COLUMNS, type UserRow,
 } from "./users.ts";
@@ -170,10 +171,13 @@ export function registerAdmin(route: Route, db: () => Database, rootEmail: () =>
 
   // ---- Apps -----------------------------------------------------------------
 
-  const appView = (app: AppRow, permissions: unknown[]) => ({
+  // `sharedCookie` says whether this app, at one of its sites, receives the
+  // shared cookie of a sign-in made at `host` (where the panel is open now).
+  const appView = (app: AppRow, permissions: unknown[], origins: string[], host: string) => ({
     id: app.id, name: app.name, keyPrefix: app.key_prefix, hasCredential: app.key_hash !== null,
     powers: { list: app.can_list === 1, create: app.can_create === 1, deactivate: app.can_deactivate === 1, delete: app.can_delete === 1 },
     permissions: Object.fromEntries(permissionsFromRows(permissions)), createdAt: app.created_at, rotatedAt: app.rotated_at,
+    origins, sharedCookie: sharedCookieDomain(host, hostsOf(origins)) !== null,
   });
 
   const appName = (value: unknown): string | null => {
@@ -181,12 +185,21 @@ export function registerAdmin(route: Route, db: () => Database, rootEmail: () =>
     return name.length >= 1 && name.length <= 60 ? name : null;
   };
 
-  route("GET", "/api/admin/apps", admin(async () => {
-    const [apps, permissions] = await db().batch([
+  // `sso` is what the sign-in for the apps looks like from the address the
+  // panel is open at: the shared cookie and the domain it is set for, if any.
+  route("GET", "/api/admin/apps", admin(async (_call, request) => {
+    const [apps, permissions, origins] = await db().batch([
       [`SELECT ${APP_COLUMNS} FROM apps ORDER BY name`],
       ["SELECT app_id, key, can_read, can_write FROM app_permissions"],
+      ["SELECT app_id, origin FROM app_origins ORDER BY origin"],
     ]);
-    return Response.json({ apps: (apps as AppRow[]).map((app) => appView(app, permissions.filter((row) => row.app_id === app.id))) });
+    const { hostname, origin } = new URL(request.url);
+    const of = (app: AppRow) => origins.filter((row) => row.app_id === app.id).map((row) => row.origin as string);
+    const cookieDomain = sharedCookieDomain(hostname, hostsOf(origins.map((row) => row.origin as string)));
+    return Response.json({
+      apps: (apps as AppRow[]).map((app) => appView(app, permissions.filter((row) => row.app_id === app.id), of(app), hostname)),
+      sso: { origin, cookieName: SHARED_COOKIE, cookieDomain, suspicious: cookieDomain !== null && looksPublicSuffix(cookieDomain) },
+    });
   }));
 
   // The answer carries the credential in plain text: the only time it is ever shown.
@@ -208,8 +221,8 @@ export function registerAdmin(route: Route, db: () => Database, rootEmail: () =>
 
   const findApp = async (id: string) => (await db().query<AppRow>(`SELECT ${APP_COLUMNS} FROM apps WHERE id = ?`, id))[0] ?? null;
 
-  // Replaces the name, the four extra powers and the whole table of
-  // permissions per key, each only when sent.
+  // Replaces the name, the four extra powers, the whole table of permissions
+  // per key and the list of the app's sites, each only when sent.
   route("PATCH", "/api/admin/apps/:id", admin(async ({ actor }, request, params) => {
     const body = await readObject(request);
     if (!body) return fail(400, "invalid_body");
@@ -245,6 +258,18 @@ export function registerAdmin(route: Route, db: () => Database, rootEmail: () =>
         statements.push(["INSERT INTO app_permissions (app_id, key, can_read, can_write) VALUES (?, ?, ?, ?)", app.id, key, read, write]);
       }
       detail.permissions = granted;
+    }
+    if (Array.isArray(body.origins)) {
+      const origins = new Set<string>();
+      for (const value of body.origins) {
+        const origin = parseOrigin(value);
+        if (!origin) return fail(422, "invalid_origin", { key: String(value).slice(0, 200) });
+        origins.add(origin);
+      }
+      if (origins.size > MAX_ORIGINS) return fail(422, "too_many_origins");
+      statements.push(["DELETE FROM app_origins WHERE app_id = ?", app.id]);
+      for (const origin of origins) statements.push(["INSERT INTO app_origins (app_id, origin) VALUES (?, ?)", app.id, origin]);
+      detail.origins = [...origins];
     }
     if (statements.length > 0) {
       try {
@@ -284,6 +309,9 @@ export function registerAdmin(route: Route, db: () => Database, rootEmail: () =>
     if (!app) return fail(404, "app_not_found");
     await db().batch([
       ["DELETE FROM app_permissions WHERE app_id = ?", app.id],
+      ["DELETE FROM app_origins WHERE app_id = ?", app.id],
+      ["DELETE FROM session_tokens WHERE app_id = ?", app.id],
+      ["DELETE FROM login_codes WHERE app_id = ?", app.id],
       ["DELETE FROM apps WHERE id = ?", app.id],
       auditStatement(actor, "app.deleted", app.name),
     ]);

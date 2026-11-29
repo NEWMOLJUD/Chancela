@@ -5,6 +5,7 @@ import { TEXTS, type Language, type Translate } from "./i18n.ts";
 import { label } from "./label.ts";
 import type { KeyDef } from "./schema.ts";
 import type { Viewer } from "./sessions.ts";
+import type { AppLoginError } from "./sso.ts";
 
 // The pages. Each one is server-rendered in the person's language.
 
@@ -109,6 +110,16 @@ export function adminPage(frame: Frame, viewer: Viewer): Response {
     body: `<div id="app"><p class="muted">${escape(t("common.loading"))}</p></div>
 <script type="application/json" id="texts">${embed(TEXTS[frame.language])}</script>
 <script type="application/json" id="boot">${embed({ lang: frame.language, email: viewer.email, role: viewer.role })}</script>`,
+  });
+}
+
+/** Why a person an app sent here to sign in could not be sent back. */
+export function appLoginErrorPage(frame: Frame, error: AppLoginError, status: number): Response {
+  const { t } = frame;
+  return page({
+    ...frame, title: t("sso.error.title"), status,
+    body: `<section class="card narrow"><h1>${escape(t("sso.error.title"))}</h1><p class="notice error" role="alert">${escape(t(`sso.error.${error}`))}</p>
+<p><a class="button" href="/">${escape(t("notfound.home"))}</a></p></section>`,
   });
 }
 

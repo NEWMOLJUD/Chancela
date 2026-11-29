@@ -2,7 +2,8 @@ import type { Database } from "../deps/databases.ts";
 import type { Statement } from "./db.ts";
 
 // Counters per time window, used to slow down wrong credentials coming from
-// one address and to cap how many users one app removes per hour.
+// one address, to cap how many users one app removes per hour and how often
+// one person is sent to the apps.
 
 const windowOf = (windowMs: number, now: number) => Math.floor(now / windowMs);
 
@@ -27,7 +28,7 @@ export async function unhit(db: Database, bucket: string, windowMs: number, now 
 
 /** Removes counters nobody will read again (older than two days, whatever their window). */
 export function cleanupStatement(now: number): Statement {
-  return ["DELETE FROM throttle WHERE (bucket LIKE 'key:%' AND window < ?) OR (bucket LIKE 'del:%' AND window < ?)",
+  return ["DELETE FROM throttle WHERE ((bucket LIKE 'key:%' OR bucket LIKE 'sso:%') AND window < ?) OR (bucket LIKE 'del:%' AND window < ?)",
     windowOf(KEY_WINDOW, now) - 300, windowOf(DELETE_WINDOW, now) - 48];
 }
 
@@ -35,3 +36,4 @@ export const KEY_WINDOW = 10 * 60_000; // wrong credentials are counted per addr
 export const KEY_LIMIT = 20;
 export const DELETE_WINDOW = 3_600_000; // removals are counted per app, per hour
 export const DELETE_LIMIT = 30;
+export const SSO_LIMIT = 30; // sign-ins to apps are counted per person, in the same 10-minute windows

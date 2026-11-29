@@ -6,6 +6,7 @@ import type { Statement } from "./db.ts";
 import { base64Url, clientAddress, cookie, normalizeEmail, randomToken, readCookie, redirect, sha256 } from "./security.ts";
 import { googlePhotoStatements } from "./photos.ts";
 import { newSession } from "./sessions.ts";
+import { clearReturnCookie, hostsOf, returnPath, sharedCookieDomain, sharedToken } from "./sso.ts";
 import { rootState, USER_COLUMNS, type UserRow } from "./users.ts";
 
 // Sign-in with Google: the authorization code flow with `state`, `nonce` and
@@ -42,7 +43,9 @@ export async function startGoogle(request: Request, config: Config): Promise<Res
     code_challenge_method: "S256",
     prompt: "select_account",
   }).toString();
-  return redirect(url.href, [cookie(OAUTH_COOKIE, `${state}.${nonce}.${verifier}`, 600)]);
+  // Only a sign-in that an app began (`?return=1`) keeps the way back to it.
+  const fromApp = new URL(request.url).searchParams.get("return") === "1";
+  return redirect(url.href, [cookie(OAUTH_COOKIE, `${state}.${nonce}.${verifier}`, 600), ...(fromApp ? [] : [clearReturnCookie()])]);
 }
 
 type Claims = { iss?: unknown; aud?: unknown; exp?: unknown; nonce?: unknown; sub?: unknown; email?: unknown; email_verified?: unknown; picture?: unknown };
@@ -97,9 +100,10 @@ export async function finishGoogle(request: Request, config: Config, db: Databas
   if (!email) return refuse("google");
   if (claims.email_verified !== true) return refuse("unverified", email);
 
-  const [users, flagged] = await db.batch([
+  const [users, flagged, origins] = await db.batch([
     [`SELECT ${USER_COLUMNS} FROM users WHERE email = ?`, email],
     ["SELECT email FROM users WHERE authorized_by_environment = 1 AND email <> ?", config.rootEmail],
+    ["SELECT origin FROM app_origins"],
   ]);
   const user = users[0] as UserRow | undefined;
   const actor: Actor = { type: "user", id: email, ip };
@@ -135,6 +139,19 @@ export async function finishGoogle(request: Request, config: Config, db: Databas
   statements.push(...await googlePhotoStatements(http, email, claims.picture));
 
   const session = await newSession(email);
-  await db.batch([...statements, session.statement, auditStatement(actor, "login.accepted", email)]);
-  return redirect("/", [session.setCookie, cookie(OAUTH_COOKIE, "", 0)]);
+  const cookies = [session.setCookie, cookie(OAUTH_COOKIE, "", 0), clearReturnCookie()];
+  statements.push(session.statement);
+
+  // The apps under the same parent domain get a cookie of their own, with a
+  // token that is not the one of this panel.
+  const domain = sharedCookieDomain(new URL(request.url).hostname, hostsOf(origins.map((row) => row.origin as string)));
+  if (domain) {
+    const shared = await sharedToken(session.hash, domain, session.maxAge);
+    statements.push(shared.statement);
+    cookies.push(shared.setCookie);
+  }
+
+  await db.batch([...statements, auditStatement(actor, "login.accepted", email)]);
+  // A sign-in that began at an app goes on to it; any other goes to the start.
+  return redirect(returnPath(request) ?? "/", cookies);
 }

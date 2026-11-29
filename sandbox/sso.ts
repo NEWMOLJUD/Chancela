@@ -1,0 +1,237 @@
+import type { Database } from "../deps/databases.ts";
+import type { AppRow, Permissions } from "./apps.ts";
+import { auditStatement } from "./audit.ts";
+import type { Statement } from "./db.ts";
+import { clientAddress, cookie, randomToken, readCookie, redirect, sha256Hex } from "./security.ts";
+import { sessionHashOf, viewerOf } from "./sessions.ts";
+import { hit, KEY_WINDOW, SSO_LIMIT } from "./throttle.ts";
+import { propsFromRows, rootState } from "./users.ts";
+
+// Sign-in for the other apps of the organization. Someone who signed in to
+// Chancela is also signed in to them, in one of two ways:
+//
+// - an app under the same parent domain receives the shared cookie, set at
+//   sign-in, and asks Chancela whose it is;
+// - an app anywhere else sends the person to Chancela, which sends them back
+//   with a one-time code that the app trades for a token of its own.
+//
+// Both tokens hang from the person's session here: when it ends (sign-out,
+// expiry, the user deactivated or deleted) they stop being accepted at once.
+// The app does the same thing in both cases: one call to `sessions/check`.
+
+/** The cookie the apps under the same parent domain read. It never opens Chancela's own panel. */
+export const SHARED_COOKIE = "__Secure-chancela-public-session-token";
+const RETURN_COOKIE = "__Host-chancela_return";
+/** The query parameter that carries the one-time code back to the app. */
+export const CODE_PARAM = "chancela_code";
+const CODE_SECONDS = 60;
+export const MAX_ORIGINS = 10;
+const START_PATH = "/auth/app/start";
+
+// ---- Plain rules --------------------------------------------------------------
+
+/** A host that can share a cookie: a DNS name with a dot, not an address. */
+const isName = (host: string) => /^[a-z0-9.-]+$/.test(host) && host.includes(".") && !/^[0-9.]+$/.test(host);
+const isLocal = (url: URL) => url.hostname === "localhost" || url.hostname === "127.0.0.1";
+
+function parseUrl(value: unknown, maxLength: number): URL | null {
+  if (typeof value !== "string" || value.length > maxLength) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.username || url.password) return null;
+  return url.protocol === "https:" || (url.protocol === "http:" && isLocal(url)) ? url : null;
+}
+
+/** The site an app runs on, as stored (`https://app.example.org`), or null if it is not one. Plain http only on the developer's own machine. */
+export function parseOrigin(value: unknown): string | null {
+  return parseUrl(typeof value === "string" ? value.trim() : value, 200)?.origin ?? null;
+}
+
+/**
+ * Where to send the person back, if it is on one of the app's own sites;
+ * otherwise null. A code from an earlier sign-in is taken out, so the app can
+ * simply pass the address it is at.
+ */
+export function allowedReturn(value: unknown, origins: string[]): string | null {
+  const url = parseUrl(value, 1000);
+  if (!url || !origins.includes(url.origin)) return null;
+  url.searchParams.delete(CODE_PARAM);
+  url.hash = "";
+  return url.href;
+}
+
+/**
+ * The domain of the shared cookie: the part Chancela's own address has in
+ * common with the apps' (two labels or more), as narrow as it can be while
+ * covering every app that shares one. Null when no app does. The browser has
+ * the last word: it drops a cookie for a public suffix such as `workers.dev`.
+ */
+export function sharedCookieDomain(ownHost: string, appHosts: string[]): string | null {
+  if (!isName(ownHost)) return null;
+  const own = ownHost.split(".").reverse();
+  let labels: number | null = null;
+  for (const host of appHosts) {
+    if (!isName(host)) continue;
+    const other = host.split(".").reverse();
+    let same = 0;
+    while (same < own.length && same < other.length && own[same] === other[same]) same++;
+    if (same >= 2 && (labels === null || same < labels)) labels = same;
+  }
+  return labels === null ? null : own.slice(0, labels).reverse().join(".");
+}
+
+/** Every domain a shared cookie may have been set for from this host: the host and its parents, down to two labels. */
+export function parentDomains(host: string): string[] {
+  if (!isName(host)) return [];
+  const labels = host.split(".");
+  return labels.slice(0, -1).map((_label, index) => labels.slice(index).join(".")).slice(-6);
+}
+
+/** A guess that browsers will refuse a cookie for this domain. Only used to warn the administrator. */
+export function looksPublicSuffix(domain: string): boolean {
+  return /(^|\.)(workers\.dev|pages\.dev|github\.io|vercel\.app|netlify\.app|herokuapp\.com|web\.app|onrender\.com)$/.test(domain) ||
+    /^(com|co|org|net|gov|edu|ac)\.[a-z]{2}$/.test(domain);
+}
+
+export const hostsOf = (origins: string[]) => origins.map((origin) => new URL(origin).hostname);
+
+/** The address an app sends a signed-out person to. Nothing is stored for it. */
+export function loginUrl(ownOrigin: string, appId: string, returnUrl: string): string {
+  return `${ownOrigin}${START_PATH}?${new URLSearchParams({ app: appId, return: returnUrl })}`;
+}
+
+// ---- The shared cookie --------------------------------------------------------
+
+/** A token for the shared cookie of a session: the statement that stores it and the cookie itself. */
+export async function sharedToken(sessionHash: string, domain: string, maxAge: number): Promise<{ statement: Statement; setCookie: string }> {
+  const token = randomToken();
+  return {
+    statement: ["INSERT INTO session_tokens (token_hash, session_hash, created_at) VALUES (?, ?, ?)", await sha256Hex(token), sessionHash, Date.now()],
+    setCookie: cookie(SHARED_COOKIE, token, maxAge, true, domain),
+  };
+}
+
+/**
+ * Removes the shared cookie wherever it may be. The apps registered may have
+ * changed since it was set, so every parent domain is cleared.
+ */
+export const clearSharedCookies = (host: string) => parentDomains(host).map((domain) => cookie(SHARED_COOKIE, "", 0, true, domain));
+
+// ---- Coming back after signing in ----------------------------------------------
+
+export const clearReturnCookie = () => cookie(RETURN_COOKIE, "", 0);
+
+/**
+ * Where a sign-in that began at an app continues: always the app sign-in
+ * route of Chancela itself, which checks everything again. Anything else in
+ * the cookie is ignored, so it can never send a person elsewhere.
+ */
+export function returnPath(request: Request): string | null {
+  let path: string;
+  try {
+    path = decodeURIComponent(readCookie(request, RETURN_COOKIE) ?? "");
+  } catch {
+    return null;
+  }
+  return path.startsWith(`${START_PATH}?`) && path.length <= 2000 ? path : null;
+}
+
+export type AppLoginError = "unknown_app" | "bad_return" | "too_many";
+
+/**
+ * `GET /auth/app/start?app=…&return=…`: where an app sends a person to sign
+ * in. A request that names no registered app, or a return address outside the
+ * app's own sites, gets an error page and is never redirected.
+ */
+export async function startAppLogin(
+  request: Request, db: Database, rootEmail: string | null, errorPage: (error: AppLoginError, status: number) => Response,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const [apps, origins] = await db.batch([
+    ["SELECT id, name FROM apps WHERE id = ?", url.searchParams.get("app") ?? ""],
+    ["SELECT origin FROM app_origins WHERE app_id = ?", url.searchParams.get("app") ?? ""],
+  ]);
+  const app = apps[0] as { id: string; name: string } | undefined;
+  if (!app) return errorPage("unknown_app", 400);
+  const back = allowedReturn(url.searchParams.get("return"), origins.map((row) => row.origin as string));
+  if (!back) return errorPage("bad_return", 400);
+
+  const viewer = await viewerOf(db, request, rootEmail);
+  const sessionHash = await sessionHashOf(request);
+  if (!viewer || !sessionHash) {
+    return redirect("/auth/google/start?return=1", [cookie(RETURN_COOKIE, encodeURIComponent(url.pathname + url.search), 600)]);
+  }
+  if ((await hit(db, `sso:${viewer.email}`, KEY_WINDOW)) > SSO_LIMIT) return errorPage("too_many", 429);
+
+  const code = randomToken();
+  await db.batch([
+    ["INSERT INTO login_codes (code_hash, session_hash, app_id, expires_at) VALUES (?, ?, ?, ?)", await sha256Hex(code), sessionHash, app.id, Date.now() + CODE_SECONDS * 1000],
+    auditStatement({ type: "user", id: viewer.email, ip: clientAddress(request) }, "login.app_code", app.name, { origin: new URL(back).origin }),
+  ]);
+  const target = new URL(back);
+  target.searchParams.set(CODE_PARAM, code);
+  return redirect(target.href, [clearReturnCookie()]);
+}
+
+// ---- What the apps ask ----------------------------------------------------------
+
+export type Checked = { email: string; expires_at: number; props: Record<string, unknown>; token?: string };
+
+type Holder = { email: string; expires_at: number; active: number; authorized_by_environment: number };
+
+const HOLDER = "s.email, s.expires_at, u.active, u.authorized_by_environment";
+
+/**
+ * Who holds `token`, as this app may see them; or null when it opens nothing.
+ * `token` is either a session token (the shared cookie's, or one issued to
+ * this app) or a one-time code, which is used up here and answered with a new
+ * token in `token` for the app to keep. The user is looked up again every
+ * time, as for Chancela's own panel.
+ */
+export async function checkSession(
+  db: Database, token: string, app: AppRow, permissions: Permissions, rootEmail: string | null,
+): Promise<Checked | null> {
+  const hash = await sha256Hex(token);
+  const now = Date.now();
+  const answer = (holder: Holder | undefined, props: unknown[], issued?: string): Checked | null => {
+    if (!holder) return null;
+    const root = rootState(holder, rootEmail);
+    if (root === "stale" || (root !== "current" && holder.active !== 1)) return null;
+    const visible: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(propsFromRows(props))) if (permissions.get(key)?.read) visible[key] = value;
+    return { email: holder.email, expires_at: holder.expires_at, props: visible, ...(issued ? { token: issued } : {}) };
+  };
+
+  const [holders, props] = await db.batch([
+    [`SELECT ${HOLDER} FROM session_tokens t JOIN sessions s ON s.token_hash = t.session_hash JOIN users u ON u.email = s.email
+      WHERE t.token_hash = ? AND s.expires_at > ? AND (t.app_id IS NULL OR t.app_id = ?)`, hash, now, app.id],
+    [`SELECT p.key, p.value FROM session_tokens t JOIN sessions s ON s.token_hash = t.session_hash JOIN user_props p ON p.email = s.email
+      WHERE t.token_hash = ?`, hash],
+  ]);
+  if (holders.length > 0) return answer(holders[0] as Holder, props);
+
+  // Not a session token: maybe a code. Deleting it is what makes it work only once.
+  const [code] = await db.query<{ session_hash: string }>(
+    "DELETE FROM login_codes WHERE code_hash = ? AND app_id = ? AND expires_at > ? RETURNING session_hash", hash, app.id, now,
+  );
+  if (!code) return null;
+  const issued = randomToken();
+  const [found, theirs] = await db.batch([
+    [`SELECT ${HOLDER} FROM sessions s JOIN users u ON u.email = s.email WHERE s.token_hash = ? AND s.expires_at > ?`, code.session_hash, now],
+    ["SELECT p.key, p.value FROM sessions s JOIN user_props p ON p.email = s.email WHERE s.token_hash = ?", code.session_hash],
+    ["INSERT INTO session_tokens (token_hash, session_hash, app_id, created_at) VALUES (?, ?, ?, ?)", await sha256Hex(issued), code.session_hash, app.id, now],
+  ]);
+  return answer(found[0] as Holder | undefined, theirs, issued);
+}
+
+/** Removes codes nobody can use any more and tokens whose session or app is gone. Run it after the expired sessions are removed. */
+export function ssoCleanupStatements(now: number): Statement[] {
+  return [
+    ["DELETE FROM login_codes WHERE expires_at < ?", now],
+    ["DELETE FROM session_tokens WHERE session_hash NOT IN (SELECT token_hash FROM sessions) OR (app_id IS NOT NULL AND app_id NOT IN (SELECT id FROM apps))"],
+  ];
+}

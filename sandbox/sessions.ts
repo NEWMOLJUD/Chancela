@@ -13,15 +13,27 @@ const SESSION_HOURS = 12;
 /** `photoAt` is when the person last set their photo, or null if they have none. */
 export type Viewer = { email: string; role: "root" | "admin" | "user"; photoAt: number | null };
 
-/** A new session: the statement that stores it and the cookie that carries its token. */
-export async function newSession(email: string): Promise<{ statement: Statement; setCookie: string }> {
+/**
+ * A new session: the statement that stores it and the cookie that carries its
+ * token. `hash` is how the database knows it, and `maxAge` how long it lasts,
+ * in seconds.
+ */
+export async function newSession(email: string): Promise<{ statement: Statement; setCookie: string; hash: string; maxAge: number }> {
   const token = randomToken();
   const now = Date.now();
+  const hash = await sha256Hex(token);
+  const maxAge = SESSION_HOURS * 3600;
   return {
-    statement: ["INSERT INTO sessions (token_hash, email, created_at, expires_at) VALUES (?, ?, ?, ?)",
-      await sha256Hex(token), email, now, now + SESSION_HOURS * 3_600_000],
-    setCookie: cookie(SESSION_COOKIE, token, SESSION_HOURS * 3600),
+    statement: ["INSERT INTO sessions (token_hash, email, created_at, expires_at) VALUES (?, ?, ?, ?)", hash, email, now, now + maxAge * 1000],
+    setCookie: cookie(SESSION_COOKIE, token, maxAge),
+    hash, maxAge,
   };
+}
+
+/** How the database knows the session of this request (which may no longer exist), or null without the cookie. */
+export async function sessionHashOf(request: Request): Promise<string | null> {
+  const token = readCookie(request, SESSION_COOKIE);
+  return token ? sha256Hex(token) : null;
 }
 
 export const clearSessionCookie = () => cookie(SESSION_COOKIE, "", 0);
@@ -45,9 +57,15 @@ export async function viewerOf(db: Database, request: Request, rootEmail: string
   return { email: row.email, role: row.is_admin === 1 ? "admin" : "user", photoAt: row.photo_at ?? null };
 }
 
+/** Ends the session and, with it, everything the apps were given from it. */
 export async function endSession(db: Database, request: Request): Promise<void> {
-  const token = readCookie(request, SESSION_COOKIE);
-  if (token) await db.query("DELETE FROM sessions WHERE token_hash = ?", await sha256Hex(token));
+  const hash = await sessionHashOf(request);
+  if (!hash) return;
+  await db.batch([
+    ["DELETE FROM sessions WHERE token_hash = ?", hash],
+    ["DELETE FROM session_tokens WHERE session_hash = ?", hash],
+    ["DELETE FROM login_codes WHERE session_hash = ?", hash],
+  ]);
 }
 
 export const expiredSessionsStatement = (now: number): Statement => ["DELETE FROM sessions WHERE expires_at < ?", now];
