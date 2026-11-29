@@ -12,13 +12,16 @@ import { rootState, USER_COLUMNS, type UserRow } from "./users.ts";
 
 const OAUTH_COOKIE = "__Host-chancela_oauth";
 const AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+/** The scopes asked of Google: only who the person is. */
+export const SCOPES = "openid email";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const ISSUERS = ["https://accounts.google.com", "accounts.google.com"];
 
 /** Why a sign-in was refused. The login page shows a message for each. */
 export type LoginError = "config" | "state" | "google" | "unverified" | "no_access" | "account_mismatch";
 
-const callbackUrl = (request: Request) => `${new URL(request.url).origin}/auth/google/callback`;
+/** The redirect URI sent to Google. The setup instructions on the login page show this same value. */
+export const callbackUrl = (request: Request) => `${new URL(request.url).origin}/auth/google/callback`;
 const failed = (error: LoginError) => redirect(`/login?error=${error}`, [cookie(OAUTH_COOKIE, "", 0)]);
 
 export async function startGoogle(request: Request, config: Config): Promise<Response> {
@@ -31,7 +34,7 @@ export async function startGoogle(request: Request, config: Config): Promise<Res
     client_id: config.clientId,
     redirect_uri: callbackUrl(request),
     response_type: "code",
-    scope: "openid email",
+    scope: SCOPES,
     state,
     nonce,
     code_challenge: base64Url(await sha256(verifier)),

@@ -17,6 +17,31 @@ export default function (tests: Tests) {
     assert.equal((await app.fetch("/auth/google/start")).headers.get("Location"), "/login?error=config");
   });
 
+  test("the unconfigured login page shows how to finish the setup, with the redirect URI the sign-in really sends", { secrets: { ...SECRETS, CHANCELA_INTERNAL_AUTH_TYPE: "github", CHANCELA_FIRST_ROOT_EMAIL: "one@example.org, two@example.org" } }, async (app) => {
+    const page = await (await app.fetch("/login", { headers: { "Accept-Language": "en" } })).text();
+    const callback = /<code class="copy">([^<]+)<\/code>/.exec(page)?.[1] ?? "";
+    assert(/^https?:\/\/[^/]+\/auth\/google\/callback$/.test(callback), `the redirect URI is shown whole: ${callback}`);
+    assert(page.includes("<code>openid email</code>"), "the scopes are shown");
+    assert(page.includes("Web application") && page.includes("leave blank"), "the client type and the JavaScript origins are explained");
+    assert(page.includes("the only one accepted is google"), "an invalid type says what is expected");
+    assert(page.includes("expected a single e-mail"), "an invalid root e-mail says what is expected");
+    assert(page.includes("press Deploy"), "it says what to do after saving");
+    for (const value of ["github", "one@example.org", "two@example.org", "test-client-id", "test-client-secret"]) assert(!page.includes(value), `no value appears: ${value}`);
+    assert(!page.includes("CHANCELA_GOOGLE_CLIENT_ID") && !page.includes("CHANCELA_GOOGLE_CLIENT_SECRET"), "settings that are fine are not listed");
+    for (const language of ["pt", "es"]) {
+      const translated = await (await app.fetch("/login", { headers: { "Accept-Language": language } })).text();
+      assert(translated.includes(`<code class="copy">${callback}</code>`) && translated.includes("web.client_id") === false, language);
+    }
+  });
+
+  scenario(tests, "once configured, the setup instructions are gone and the sign-in sends the redirect URI the page showed", async (app) => {
+    const page = await (await app.fetch("/login")).text();
+    assert(!page.includes("/auth/google/callback") && !page.includes("CHANCELA_") && !page.includes("openid"), "nothing of the setup is left");
+    const sent = new URL((await app.fetch("/auth/google/start")).headers.get("Location")!).searchParams;
+    assert.equal(sent.get("redirect_uri"), `${new URL(sent.get("redirect_uri")!).origin}/auth/google/callback`);
+    assert.equal(sent.get("scope"), "openid email");
+  });
+
   test("the settings are read with clear problems", () => {
     const secrets = (values: Record<string, string>) => ({ get: (name: string) => { if (!(name in values)) throw new Error("not set"); return values[name]; } });
     assert.equal(readConfig(secrets(SECRETS)), { ok: true, clientId: "test-client-id", clientSecret: "test-client-secret", rootEmail: ROOT });

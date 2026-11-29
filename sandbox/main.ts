@@ -5,7 +5,7 @@ import { registerApi } from "./api.ts";
 import { recordAudit } from "./audit.ts";
 import { readConfig, readRootEmail } from "./config.ts";
 import { openDb } from "./db.ts";
-import { finishGoogle, startGoogle } from "./google.ts";
+import { callbackUrl, finishGoogle, startGoogle } from "./google.ts";
 import { isLanguage, LANGUAGE_COOKIE, pickLanguage, translator } from "./i18n.ts";
 import { DEFAULT_LANGUAGE } from "./label.ts";
 import { adminPage, loginPage, notFoundPage, profilePage } from "./pages.ts";
@@ -44,7 +44,7 @@ export default function main({ server, databases, secrets, http, cron }: Deps) {
 
   route("GET", "/login", async (request) => {
     if (await viewerOf(db(), request, rootEmail())) return redirect("/");
-    return loginPage(frame(request), readConfig(secrets), new URL(request.url).searchParams.get("error"));
+    return loginPage(frame(request), readConfig(secrets), new URL(request.url).searchParams.get("error"), callbackUrl(request));
   });
 
   route("GET", "/me", async (request) => {

@@ -1,5 +1,5 @@
-import type { Config } from "./config.ts";
-import type { LoginError } from "./google.ts";
+import { AUTH_TYPE, FIRST_ROOT_EMAIL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, type Config, type ConfigProblem } from "./config.ts";
+import { SCOPES, type LoginError } from "./google.ts";
 import { embed, escape, page } from "./html.ts";
 import { TEXTS, type Language, type Translate } from "./i18n.ts";
 import { label } from "./label.ts";
@@ -12,8 +12,39 @@ type Frame = { language: Language; t: Translate; path: string };
 
 const LOGIN_ERRORS: LoginError[] = ["config", "state", "google", "unverified", "no_access", "account_mismatch"];
 
+const SETTING_SLUGS = { [AUTH_TYPE]: "auth_type", [GOOGLE_CLIENT_ID]: "client_id", [GOOGLE_CLIENT_SECRET]: "client_secret", [FIRST_ROOT_EMAIL]: "root_email" } as const;
+
+/**
+ * What the administrator needs to finish the setup, as plain selectable text:
+ * the Google client to create, each setting with a problem (by name, never a
+ * value) and what to do after saving. `callback` comes from the same function
+ * the sign-in uses, so it is exactly what Google will receive.
+ */
+function setupGuide(t: Translate, problems: ConfigProblem[], callback: string): string {
+  const settings = problems.map((item) => {
+    const slug = SETTING_SLUGS[item.name as keyof typeof SETTING_SLUGS];
+    const what = item.problem === "invalid" && (slug === "auth_type" || slug === "root_email") ? t(`login.config.invalid.${slug}`) : t("login.config.missing");
+    return `<li><code>${escape(item.name)}</code> ${escape(what)}${slug ? `<span class="detail">${escape(t(`login.config.help.${slug}`))}</span>` : ""}</li>`;
+  });
+  return `<div class="notice warn setup" role="alert"><strong>${escape(t("login.config_title"))}</strong>
+<h2>${escape(t("login.setup.google_title"))}</h2>
+<ul>
+<li>${escape(t("login.setup.google_where"))}</li>
+<li>${escape(t("login.setup.redirect"))} <code class="copy">${escape(callback)}</code><span class="detail">${escape(t("login.setup.redirect_note"))}</span></li>
+<li>${escape(t("login.setup.origins"))}</li>
+<li>${escape(t("login.setup.scopes"))} <code>${escape(SCOPES)}</code></li>
+<li>${escape(t("login.setup.testing"))}</li>
+<li>${escape(t("login.setup.json"))}</li>
+</ul>
+<h2>${escape(t("login.setup.settings_title"))}</h2>
+<p>${escape(t("login.config_intro"))}</p>
+<ul>${settings.join("")}</ul>
+<h2>${escape(t("login.setup.after_title"))}</h2>
+<p>${escape(t("login.setup.after"))}</p></div>`;
+}
+
 /** The sign-in page. While a setting is missing it says which one, by name: never a value. */
-export function loginPage(frame: Frame, config: Config, error: string | null): Response {
+export function loginPage(frame: Frame, config: Config, error: string | null, callback: string): Response {
   const { t } = frame;
   const brand = label(frame.language);
   const known = LOGIN_ERRORS.find((code) => code === error);
@@ -21,9 +52,7 @@ export function loginPage(frame: Frame, config: Config, error: string | null): R
   const inside = config.ok
     ? `<p class="muted">${escape(t("login.intro"))}</p>
 <p><a class="button primary" href="/auth/google/start">${escape(t("login.google"))}</a></p>`
-    : `<div class="notice warn" role="alert"><strong>${escape(t("login.config_title"))}</strong>
-<p>${escape(t("login.config_intro"))}</p>
-<ul>${config.problems.map((item) => `<li><code>${escape(item.name)}</code> ${escape(t(`login.config.${item.problem}`))}</li>`).join("")}</ul></div>`;
+    : setupGuide(t, config.problems, callback);
   return page({
     ...frame, title: t("login.title"), status: known === "no_access" ? 403 : 200,
     body: `<section class="card narrow">

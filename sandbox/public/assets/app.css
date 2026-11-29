@@ -69,6 +69,13 @@ table.plain th { width: 40%; font-weight: 600; }
 .notice { padding: .7rem .9rem; border-radius: 8px; margin: 0 0 1rem; }
 .notice.error { border: 1px solid var(--danger); color: var(--danger); }
 .notice.warn { background: var(--warning-bg); color: var(--warning-text); }
+.setup h2 { font-size: 1rem; margin: 1rem 0 .3rem; }
+.setup ul { margin: 0; padding-left: 1.1rem; }
+.setup li { margin: .35rem 0; }
+.setup p { margin: .3rem 0; }
+.setup code { overflow-wrap: anywhere; }
+.setup code.copy { display: block; margin: .3rem 0; padding: .4rem .5rem; background: var(--page); color: var(--text, inherit); border-radius: 6px; user-select: all; }
+.setup .detail { max-width: none; color: inherit; opacity: .85; }
 .secret { padding: .9rem; background: var(--page); border: 1px dashed var(--line); border-radius: 8px; overflow-x: auto; user-select: all; }
 
 @media (max-width: 640px) {
