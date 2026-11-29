@@ -7,10 +7,10 @@ import { schemaFromRows, schemaStatement, type Schema } from "./schema.ts";
 
 export type UserRow = {
   email: string; is_admin: number; authorized_by_environment: number; active: number;
-  google_sub: string | null; created_at: number; updated_at: number;
+  google_sub: string | null; photo_at: number | null; created_at: number; updated_at: number;
 };
 
-export const USER_COLUMNS = "email, is_admin, authorized_by_environment, active, google_sub, created_at, updated_at";
+export const USER_COLUMNS = "email, is_admin, authorized_by_environment, active, google_sub, photo_at, created_at, updated_at";
 
 /**
  * The root is "authorized by the environment": all its power comes from the
@@ -63,10 +63,11 @@ export function setActiveStatements(email: string, active: boolean): Statement[]
   ];
 }
 
-/** Deleting is final: the user, their props and their sessions. */
+/** Deleting is final: the user, their props, their photo and their sessions. */
 export function deleteUserStatements(email: string): Statement[] {
   return [
     ["DELETE FROM user_props WHERE email = ?", email],
+    ["DELETE FROM user_photos WHERE email = ?", email],
     ["DELETE FROM sessions WHERE email = ?", email],
     ["DELETE FROM users WHERE email = ?", email],
   ];

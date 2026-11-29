@@ -76,6 +76,13 @@ const MIGRATIONS = [
     count INTEGER NOT NULL,
     PRIMARY KEY (bucket, window)
   )`,
+  // The profile photo: the picture apart, so reading a user never carries it.
+  "ALTER TABLE users ADD COLUMN photo_at INTEGER",
+  `CREATE TABLE user_photos (
+    email TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
+    data BLOB NOT NULL
+  )`,
 ];
 
 /** The one database of Chancela. */

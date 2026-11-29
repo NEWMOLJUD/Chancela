@@ -117,7 +117,7 @@ export default function (tests: Tests) {
     assert.equal((await signIn(app, google, ROOT)).location, "/login?error=google", "Google refusing the code");
   });
 
-  scenario(tests, "a registered user signs in and sees only their own profile, read only", async (app, google) => {
+  scenario(tests, "a registered user signs in and sees only their own profile, read only apart from the photo", async (app, google) => {
     const root = await rootSession(app, google);
     await panel(app, root, "POST", "/api/admin/schema", { key: "role", type: "string", required: true, default: "user", selfVisible: true });
     await panel(app, root, "POST", "/api/admin/schema", { key: "internal.note", type: "string" });
@@ -131,7 +131,7 @@ export default function (tests: Tests) {
     const page = await (await app.fetch("/me", { headers: { Cookie: ana.cookie! } })).text();
     assert(page.includes("ana@example.org") && page.includes("role"), "her e-mail and the visible prop");
     assert(!page.includes("internal.note") && !page.includes("hidden from her"), "a prop not marked as visible is not shown");
-    assert(!page.includes("<form") && !page.includes("<input"), "nothing to edit");
+    assert(!page.includes("<form") && page.split("<input").length === 2 && page.includes('<input type="file" id="photo-file"'), "nothing to edit but her photo");
 
     assert.equal((await panel(app, ana.cookie, "GET", "/api/admin/users")).status, 403, "a common user cannot use the panel's routes");
     assert.equal((await panel(app, ana.cookie, "POST", "/api/admin/users", { email: "x@example.org" })).status, 403);

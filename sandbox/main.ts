@@ -9,6 +9,7 @@ import { callbackUrl, finishGoogle, startGoogle } from "./google.ts";
 import { isLanguage, LANGUAGE_COOKIE, pickLanguage, translator } from "./i18n.ts";
 import { DEFAULT_LANGUAGE } from "./label.ts";
 import { adminPage, loginPage, notFoundPage, profilePage } from "./pages.ts";
+import { registerOwnPhoto } from "./photos.ts";
 import { clientAddress, cookie, isOwnRequest, redirect, withSecurityHeaders } from "./security.ts";
 import { clearSessionCookie, endSession, expiredSessionsStatement, viewerOf } from "./sessions.ts";
 import { cleanupStatement } from "./throttle.ts";
@@ -50,9 +51,10 @@ export default function main({ server, databases, secrets, http, cron }: Deps) {
   route("GET", "/me", async (request) => {
     const viewer = await viewerOf(db(), request, rootEmail());
     if (!viewer) return redirect("/login");
-    const { props, schema } = await loadUser(db(), viewer.email);
-    return profilePage(frame(request), viewer, [...schema.values()], props);
+    const { user, props, schema } = await loadUser(db(), viewer.email);
+    return profilePage(frame(request), viewer, [...schema.values()], props, user?.photo_at ?? null);
   });
+  registerOwnPhoto(route, db, rootEmail);
 
   for (const path of ["/admin", "/admin/"]) {
     route("GET", path, async (request) => {

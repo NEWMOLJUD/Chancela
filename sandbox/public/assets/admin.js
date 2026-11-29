@@ -183,6 +183,15 @@ async function editUser(email) {
     if (prompt(t("users.delete_confirm", { email })) === email) say(await call("DELETE", path));
   };
 
+  const removePhoto = async () => {
+    if (confirm(t("users.photo_remove_confirm", { email }))) say(await call("DELETE", `${path}/photo`));
+  };
+  const photo = isNew || !user.photoAt ? null : h("section", { class: "card" },
+    h("h3", {}, t("users.photo")),
+    h("div", { class: "photo" },
+      h("img", { class: "avatar", src: `${path}/photo?v=${user.photoAt}`, alt: t("users.photo"), width: 96, height: 96 }),
+      button(t("users.photo_remove"), removePhoto)));
+
   const self = email === BOOT.email;
   const actions = isNew ? null : h("section", { class: "card" },
     h("h3", {}, t("users.actions")),
@@ -203,6 +212,7 @@ async function editUser(email) {
       isNew ? [field(t("users.email"), emailInput), check(t("users.is_admin"), adminInput, t("users.is_admin_hint"))] : h("p", { class: "muted" }, t("users.created_at", { date: when(user.createdAt) })),
       h("h3", {}, t("users.props")), form.element,
       h("div", { class: "buttons" }, h("button", { type: "submit", class: "primary" }, t("common.save")))),
+    photo,
     actions);
 }
 

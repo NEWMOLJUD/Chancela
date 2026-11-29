@@ -2,6 +2,7 @@ import type { Database } from "../deps/databases.ts";
 import type { Handler } from "../deps/server.ts";
 import { APP_COLUMNS, newAppId, newCredential, permissionsFromRows, type AppRow } from "./apps.ts";
 import { auditStatement, listAudit, type Actor } from "./audit.ts";
+import { photoResponse, removePhotoStatements } from "./photos.ts";
 import { likeText, type Statement } from "./db.ts";
 import {
   createKey, defaultProps, deleteKey, keyImpact, loadSchema, parseDefinition, planProps, propsStatements, updateKey,
@@ -36,7 +37,7 @@ export function registerAdmin(route: Route, db: () => Database, rootEmail: () =>
 
   const userView = (user: UserRow, props?: Record<string, unknown>) => ({
     email: user.email, isAdmin: user.is_admin === 1, active: user.active === 1, root: rootState(user, rootEmail()),
-    googleLinked: user.google_sub !== null, createdAt: user.created_at, updatedAt: user.updated_at, ...(props ? { props } : {}),
+    googleLinked: user.google_sub !== null, photoAt: user.photo_at, createdAt: user.created_at, updatedAt: user.updated_at, ...(props ? { props } : {}),
   });
 
   // ---- Users ----------------------------------------------------------------
@@ -123,6 +124,17 @@ export function registerAdmin(route: Route, db: () => Database, rootEmail: () =>
     if (rootState(user, rootEmail()) === "current") return fail(409, "root_protected");
     if (user.email === viewer.email) return fail(409, "cannot_change_self");
     await db().batch([...deleteUserStatements(user.email), auditStatement(actor, "user.deleted", user.email)]);
+    return Response.json({ email: user.email });
+  }));
+
+  // An administrator sees anyone's photo and may remove it, never replace it.
+  route("GET", "/api/admin/users/:email/photo", admin(async (_call, _request, params) =>
+    (await photoResponse(db(), params.email)) ?? fail(404, "photo_not_found")));
+
+  route("DELETE", "/api/admin/users/:email/photo", admin(async ({ actor }, _request, params) => {
+    const { user } = await loadUser(db(), params.email);
+    if (!user) return fail(404, "user_not_found");
+    if (user.photo_at !== null) await db().batch([...removePhotoStatements(user.email), auditStatement(actor, "user.photo_removed", user.email)]);
     return Response.json({ email: user.email });
   }));
 

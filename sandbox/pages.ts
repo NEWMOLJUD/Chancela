@@ -69,17 +69,31 @@ function shown(value: unknown): string {
   return String(value);
 }
 
-/** The person's own profile: read only, and only the props marked as visible to them. */
-export function profilePage(frame: Frame, viewer: Viewer, keys: KeyDef[], props: Record<string, unknown>): Response {
+/** The person's own profile: their photo, which they change here, and (read only) the props marked as visible to them. */
+export function profilePage(frame: Frame, viewer: Viewer, keys: KeyDef[], props: Record<string, unknown>, photoAt: number | null): Response {
   const { t } = frame;
   const yesNo = (value: unknown) => (typeof value === "boolean" ? t(value ? "common.yes" : "common.no") : shown(value));
   const rows = keys
     .filter((def) => def.selfVisible && def.key in props)
     .map((def) => `<tr><th scope="row"><code>${escape(def.key)}</code>${def.description ? `<small>${escape(def.description)}</small>` : ""}</th><td>${escape(yesNo(props[def.key]))}</td></tr>`);
   return page({
-    ...frame, viewer, title: t("me.title"), scripts: ["/assets/session.js"],
+    ...frame, viewer, title: t("me.title"), scripts: ["/assets/session.js", "/assets/profile.js"],
     body: `<section class="card narrow">
 <h1>${escape(t("me.title"))}</h1>
+<div class="photo" id="photo" data-invalid="${escape(t("error.photo_invalid"))}" data-large="${escape(t("error.photo_too_large"))}" data-failed="${escape(t("error.unexpected"))}" data-confirm="${escape(t("me.photo_remove_confirm"))}">
+${photoAt === null
+    ? `<span class="avatar" aria-hidden="true">${escape(viewer.email.slice(0, 1).toUpperCase())}</span>`
+    : `<img class="avatar" src="/me/photo?v=${photoAt}" alt="${escape(t("me.photo"))}" width="96" height="96">`}
+<div>
+<div class="buttons">
+<button type="button" id="photo-choose">${escape(t(photoAt === null ? "me.photo_add" : "me.photo_change"))}</button>
+${photoAt === null ? "" : `<button type="button" id="photo-remove">${escape(t("me.photo_remove"))}</button>`}
+</div>
+<input type="file" id="photo-file" accept="image/jpeg,image/png,image/webp" hidden>
+<small>${escape(t("me.photo_hint"))}</small>
+<div id="photo-message" aria-live="polite"></div>
+</div>
+</div>
 <table class="plain">
 <tr><th scope="row">${escape(t("me.email"))}</th><td>${escape(viewer.email)}</td></tr>
 <tr><th scope="row">${escape(t("me.role"))}</th><td>${escape(t(`me.role.${viewer.role}`))}</td></tr>
