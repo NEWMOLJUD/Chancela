@@ -71,7 +71,7 @@ An **app** is one of your systems. It gets a **credential** (a secret it sends w
    - **Remove users**: final, no backup. Capped at 30 per hour per app. Prefer "deactivate".
 
 4. **Sign-in for this app** (optional). If the app will let Chancela sign its users in, list the app's **sites**, one per line, as `https://app.example.org` (up to 10; plain `http://` only for `localhost`). People are only ever sent back to these. Once saved, the panel shows:
-   - a badge, **shared cookie** or **sign-in by redirect**, saying which of the two ways this app gets. Which one depends on the domains: see [signin-same-domain.md](signin-same-domain.md) and [signin-other-domain.md](signin-other-domain.md);
+   - a badge, **shared cookie** or **sign-in by redirect**, saying which of the two ways this app gets. Which one depends on the domains: see [signin.md](signin.md);
    - a warning if the shared cookie would be set for a domain browsers refuse, such as `workers.dev`;
    - **Code for the app**: the lines the developer pastes into the app's backend. They are the same for both ways.
 

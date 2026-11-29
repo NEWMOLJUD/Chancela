@@ -335,14 +335,13 @@ async function showApps() {
 
 /** What an app's backend runs on every request: the same few lines for both ways of signing in. */
 const snippet = (sso) => `// On every request, in your app's backend:
-const token = query.chancela_code ?? cookies["app_session"] ?? cookies["${sso.cookieName}"];
-const answer = await fetch("${sso.origin}/api/v1/sessions/check", {
+const token = query.chancela_code ?? cookies["chancela_app_session"] ?? cookies["${sso.cookieName}"];
+const answer = await fetch("${sso.origin}/api/v1/sessions/resolve", {
   method: "POST",
   headers: { Authorization: "Bearer " + CHANCELA_KEY, "Content-Type": "application/json" },
   body: JSON.stringify({ token, return_url: currentUrl }),
 }).then((response) => response.json());
-if (!answer.valid) return redirect(answer.login_url);
-if (answer.token) setCookie("app_session", answer.token); // HttpOnly; Secure; SameSite=Lax
+if (answer.next) return redirect(answer.next, { "Set-Cookie": answer.set_cookie }); // to sign in, or back here signed in
 // answer.email and answer.props: the person is signed in.`;
 
 async function editApp(app, sso) {

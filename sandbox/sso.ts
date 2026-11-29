@@ -17,10 +17,12 @@ import { propsFromRows, rootState } from "./users.ts";
 //
 // Both tokens hang from the person's session here: when it ends (sign-out,
 // expiry, the user deactivated or deleted) they stop being accepted at once.
-// The app does the same thing in both cases: one call to `sessions/check`.
+// The app does the same thing in both cases: one call to `sessions/resolve`.
 
 /** The cookie the apps under the same parent domain read. It never opens Chancela's own panel. */
 export const SHARED_COOKIE = "__Secure-chancela-public-session-token";
+/** The cookie an app keeps its own token in. Chancela never reads it; it only writes the `Set-Cookie` line for the app. */
+export const APP_COOKIE = "chancela_app_session";
 const RETURN_COOKIE = "__Host-chancela_return";
 /** The query parameter that carries the one-time code back to the app. */
 export const CODE_PARAM = "chancela_code";
@@ -99,9 +101,41 @@ export function looksPublicSuffix(domain: string): boolean {
 
 export const hostsOf = (origins: string[]) => origins.map((origin) => new URL(origin).hostname);
 
+/**
+ * Where a person goes back when the app named no address: the front page of
+ * the app's first site (alphabetically, so it never changes by chance). Null
+ * when the app has no site.
+ */
+export function defaultReturn(origins: string[]): string | null {
+  const first = [...origins].sort()[0];
+  return first ? `${first}/` : null;
+}
+
+/**
+ * `return_url` as the app sent it, or the default when it sent none:
+ * `{ back }` to use, or `{ refused: true }` for an address outside the app's
+ * sites. With no address and no site, `back` is null.
+ */
+export function returnFor(value: unknown, origins: string[]): { back: string | null; refused: boolean } {
+  if (value === undefined || value === null || value === "") return { back: defaultReturn(origins), refused: false };
+  const back = allowedReturn(value, origins);
+  return { back, refused: back === null };
+}
+
 /** The address an app sends a signed-out person to. Nothing is stored for it. */
 export function loginUrl(ownOrigin: string, appId: string, returnUrl: string): string {
   return `${ownOrigin}${START_PATH}?${new URLSearchParams({ app: appId, return: returnUrl })}`;
+}
+
+/**
+ * The `Set-Cookie` line for the token issued to an app, ready to send as it
+ * is: it lasts as long as the session. `Secure` is left out only for the
+ * developer's own machine (`http://localhost`), where browsers would drop it.
+ */
+export function appCookie(token: string, expiresAt: number, now: number, site: string | null): string {
+  const maxAge = Math.max(1, Math.floor((expiresAt - now) / 1000));
+  const secure = !site || site.startsWith("https:");
+  return `${APP_COOKIE}=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
 }
 
 // ---- The shared cookie --------------------------------------------------------
@@ -145,7 +179,8 @@ export type AppLoginError = "unknown_app" | "bad_return" | "too_many";
 /**
  * `GET /auth/app/start?app=…&return=…`: where an app sends a person to sign
  * in. A request that names no registered app, or a return address outside the
- * app's own sites, gets an error page and is never redirected.
+ * app's own sites, gets an error page and is never redirected. Without
+ * `return`, the person goes to the front page of the app's first site.
  */
 export async function startAppLogin(
   request: Request, db: Database, rootEmail: string | null, errorPage: (error: AppLoginError, status: number) => Response,
@@ -157,7 +192,7 @@ export async function startAppLogin(
   ]);
   const app = apps[0] as { id: string; name: string } | undefined;
   if (!app) return errorPage("unknown_app", 400);
-  const back = allowedReturn(url.searchParams.get("return"), origins.map((row) => row.origin as string));
+  const { back } = returnFor(url.searchParams.get("return"), origins.map((row) => row.origin as string));
   if (!back) return errorPage("bad_return", 400);
 
   const viewer = await viewerOf(db, request, rootEmail);

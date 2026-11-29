@@ -12,7 +12,13 @@ import {
 import { api, appLogin, basicSchema, CLIENT_ID, makeApp, ownOrigin, panel, ROOT, rootSession, scenario, signIn } from "./testkit.ts";
 
 const PORTAL = "https://portal.example.com";
-const check = (app: Parameters<typeof api>[0], credential: string, body: unknown) => api(app, credential, "POST", "/sessions/check", body);
+const check = (app: Parameters<typeof api>[0], credential: string, body: unknown) => api(app, credential, "POST", "/sessions/resolve", body);
+/** What `sessions/resolve` answers for a token that opens nothing, when the app sent no `return_url`: the way to sign in, back to the app's front page. */
+const signedOut = (body: any, origin: string, appId: string, front: string) => {
+  if (body.valid !== false || body.next !== body.login_url || typeof body.next !== "string") return false;
+  const login = new URL(body.next);
+  return [login.origin, login.pathname, login.searchParams.get("app"), login.searchParams.get("return")].join(" ") === [origin, "/auth/app/start", appId, front].join(" ");
+};
 
 /**
  * Chancela's database in memory, for what the test runtime cannot show: it
@@ -89,8 +95,9 @@ export default function (tests: Tests) {
 
     // 1. The app knows nobody yet: Chancela answers where to send the person.
     const unknown = await check(app, portal.credential, { token: null, return_url: `${PORTAL}/inbox?tab=2` });
-    assert.equal([unknown.status, unknown.body.valid], [200, false]);
-    const login = new URL(unknown.body.login_url);
+    assert.equal([unknown.status, unknown.body.valid, unknown.body.set_cookie], [200, false, undefined]);
+    assert.equal(unknown.body.next, unknown.body.login_url, "`next` is the one field to follow");
+    const login = new URL(unknown.body.next);
     assert.equal([login.origin, login.pathname, login.searchParams.get("app"), login.searchParams.get("return")], [origin, "/auth/app/start", portal.id, `${PORTAL}/inbox?tab=2`]);
 
     // 2. The person, signed out, follows it: Google first, then back to the same place.
@@ -112,11 +119,16 @@ export default function (tests: Tests) {
     const first = await check(app, portal.credential, { token: sent.code, return_url: sent.location });
     assert.equal([first.status, first.body.valid, first.body.email, first.body.props], [200, true, "ana@example.org", { role: "user" }], "only the props this app may read");
     assert(typeof first.body.token === "string" && first.body.token !== sent.code && typeof first.body.expires_at === "number");
-    assert.equal((await check(app, portal.credential, { token: sent.code })).body, { valid: false, login_url: null }, "the code works once");
+    assert.equal(first.body.next, `${PORTAL}/inbox?tab=2`, "back to the same address, without the code");
+    const maxAge = Number(/Max-Age=(\d+)/.exec(first.body.set_cookie)?.[1]);
+    assert.equal(first.body.set_cookie.replace(/Max-Age=\d+/, "Max-Age=N"), `chancela_app_session=${first.body.token}; Path=/; Max-Age=N; HttpOnly; SameSite=Lax; Secure`, "the cookie, ready to send");
+    assert(maxAge > 43000 && maxAge <= 43200, `the cookie lasts as long as the session: ${maxAge}`);
+    assert(signedOut((await check(app, portal.credential, { token: sent.code })).body, origin, portal.id, `${PORTAL}/`), "the code works once; with no return_url, the way back is the app's front page");
 
     // 5. From then on the app sends its token.
     const again = await check(app, portal.credential, { token: first.body.token, return_url: `${PORTAL}/inbox` });
-    assert.equal(again.body, { valid: true, email: "ana@example.org", expires_at: first.body.expires_at, props: { role: "user" } });
+    assert.equal(again.body, { valid: true, next: null, email: "ana@example.org", expires_at: first.body.expires_at, props: { role: "user" } });
+    assert.equal((await api(app, portal.credential, "POST", "/sessions/check", { token: first.body.token })).body, again.body, "the first name of the route still works");
 
     // The token opens nothing in Chancela itself.
     assert.equal((await panel(app, `__Host-chancela_session=${first.body.token}`, "GET", "/api/admin/users")).status, 401);
@@ -141,16 +153,22 @@ export default function (tests: Tests) {
     assert.equal([mine.body.valid, mine.body.email], [true, ROOT], "and trying did not spend it");
     assert.equal((await check(app, other.credential, { token: mine.body.token })).body.valid, false, "nor the token");
 
+    const origin = await ownOrigin(app);
     for (const token of [undefined, null, "", "short", "x".repeat(43), 7, { a: 1 }, root.split("=")[1]]) {
-      assert.equal((await check(app, portal.credential, { token })).body, { valid: false, login_url: null }, `token ${JSON.stringify(token)?.slice(0, 20)}`);
+      assert(signedOut((await check(app, portal.credential, { token })).body, origin, portal.id, `${PORTAL}/`), `token ${JSON.stringify(token)?.slice(0, 20)}`);
     }
     assert.equal((await check(app, "chk_" + "z".repeat(43), { token: mine.body.token })).status, 401, "without a credential, nothing");
-    assert.equal((await api(app, portal.credential, "POST", "/sessions/check")).body.error.code, "invalid_body");
+    assert.equal((await api(app, portal.credential, "POST", "/sessions/resolve")).body.error.code, "invalid_body");
 
     for (const back of ["https://other.example.com/", "https://evil.example/", "/inbox", 7]) {
       const refused = await check(app, portal.credential, { token: mine.body.token, return_url: back });
       assert.equal([refused.status, refused.body.error.code], [422, "return_url_not_allowed"], `return_url ${back}`);
     }
+
+    // On the developer's machine the cookie cannot be `Secure`, or the browser would drop it.
+    const local = await makeApp(app, root, "local", {}, {}, ["http://localhost:3000"]);
+    const atHome = await check(app, local.credential, { token: (await appLogin(app, root, local.id, "http://localhost:3000/x")).code, return_url: "http://localhost:3000/x" });
+    assert.equal([atHome.body.next, atHome.body.set_cookie.includes("Secure"), atHome.body.set_cookie.includes("HttpOnly")], ["http://localhost:3000/x", false, true]);
   });
 
   scenario(tests, "the app sign-in never sends anyone to an address that is not registered", async (app, google) => {
@@ -158,7 +176,7 @@ export default function (tests: Tests) {
     const portal = await makeApp(app, root, "portal", {}, {}, [PORTAL]);
     for (const [appId, back, text] of [
       ["app_missing", `${PORTAL}/`, "not registered"], [portal.id, "https://evil.example/", "not registered for it"],
-      [portal.id, `${PORTAL}.evil.example/`, "not registered for it"], [portal.id, "", "not registered for it"],
+      [portal.id, `${PORTAL}.evil.example/`, "not registered for it"],
     ]) {
       for (const cookie of [root, null]) {
         const response = await app.fetch(`/auth/app/start?${new URLSearchParams({ app: appId, return: back })}`, { headers: { "Accept-Language": "en", ...(cookie ? { Cookie: cookie } : {}) } });
@@ -166,6 +184,10 @@ export default function (tests: Tests) {
         assert((await response.text()).includes(text));
       }
     }
+
+    // Without `return`, the person lands on the front page of the app's first site.
+    const bare = await app.fetch(`/auth/app/start?app=${portal.id}`, { headers: { Cookie: root } });
+    assert.equal([bare.status, bare.headers.get("Location")?.split("?chancela_code=")[0]], [302, `${PORTAL}/`]);
 
     // A forged way back is ignored: the sign-in ends at the start, as always.
     for (const forged of ["https://evil.example/", "//evil.example/", "/auth/app/startx?return=https://evil.example/"]) {
@@ -223,6 +245,7 @@ export default function (tests: Tests) {
 
     assert.equal((await listed()).apps[0].origins, []);
     assert.equal((await check(app, portal.credential, { return_url: `${PORTAL}/` })).status, 422, "no site registered: nowhere to go back to");
+    assert.equal((await check(app, portal.credential, {})).body, { valid: false, next: null, login_url: null }, "and no default either");
     assert.equal((await panel(app, root, "PATCH", path, { origins: [`${PORTAL}/some/page`, "http://localhost:3000", PORTAL] })).status, 200);
     const now = await listed();
     assert.equal([now.apps[0].origins, now.apps[0].sharedCookie], [["http://localhost:3000", PORTAL], false], "stored as sites, once each");

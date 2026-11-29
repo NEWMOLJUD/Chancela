@@ -14,8 +14,7 @@ Chancela is a white-label template: your organization creates its own repository
 |---|---|
 | Install Chancela | [Setup](#setup), below |
 | Define the props, create users, register an app | [docs/panel.md](docs/panel.md) |
-| Sign people in to an app on the **same domain** as Chancela | [docs/signin-same-domain.md](docs/signin-same-domain.md) |
-| Sign people in to an app on **another domain** | [docs/signin-other-domain.md](docs/signin-other-domain.md) |
+| Sign people in to an app, on the same domain as Chancela or on another one | [docs/signin.md](docs/signin.md) |
 | Call the API from an app | [docs/api.md](docs/api.md) |
 | Know what is protected and what is your responsibility | [SECURITY.md](SECURITY.md) |
 

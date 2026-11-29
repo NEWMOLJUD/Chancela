@@ -4,7 +4,7 @@ For the developers of the apps that use a Chancela installation. Base address: `
 
 Your app can use Chancela in two ways, together or apart:
 
-- **Let Chancela sign people in.** One call tells you who is signed in, with their props, or where to send them to sign in. The flow depends on where your app runs: [same domain as Chancela](signin-same-domain.md) or [another domain](signin-other-domain.md).
+- **Let Chancela sign people in.** One call tells you who is signed in, with their props, or where to send them to sign in. See [signin.md](signin.md).
 - **Keep your own sign-in** and only ask for the props of an e-mail, with the `/users` routes below.
 
 > ## ⚠️ If your app has its own sign-in: verify the e-mail before you ask
@@ -44,7 +44,7 @@ The e-mail is the id of a user. It is case-insensitive; encode it in the address
 
 | Route | Does | Needs |
 |---|---|---|
-| `POST /sessions/check` | Says who is signed in, or where to send them to sign in. | a valid credential |
+| `POST /sessions/resolve` | Says who is signed in, or where to send them to sign in. | a valid credential |
 | `GET /users/:email` | The user, with the props you can read. | a valid credential |
 | `PATCH /users/:email` | Changes the props you send. | write on each key sent |
 | `GET /users` | The users, in pages. | "list users" |
@@ -52,23 +52,25 @@ The e-mail is the id of a user. It is case-insensitive; encode it in the address
 | `POST /users/:email/deactivate` | Deactivates the user (reversible, by an administrator). | "deactivate users" |
 | `DELETE /users/:email` | Removes the user for good. | "remove users" |
 
-### `POST /sessions/check`
+### `POST /sessions/resolve`
 
-The whole sign-in for your app, in one call. Send whatever token you have and where the person is; the answer is who they are, or where to send them.
+The whole sign-in for your app, in one call. Send whatever token you have and where the person is; the answer is who they are, or where to send them. (`POST /sessions/check` is the first name of this route and still works.)
 
 | Field | |
 |---|---|
 | `token` | What you have: the shared cookie's value, your own cookie's value, or the `chancela_code` that just arrived in the address. May be missing or `null`. |
-| `return_url` | Where the person should land after signing in: usually the address they asked for. Must be on one of your app's registered sites. Optional, but without it there is no `login_url`. |
+| `return_url` | Where the person should land after signing in: usually the address they asked for. Must be on one of your app's registered sites. Optional: without it, the front page of your first registered site. |
+
+The one field to act on is **`next`**: an address to send the person to, or `null` when there is nothing to do.
 
 | Answer | When |
 |---|---|
-| `{ "valid": true, "email", "expires_at", "props" }` | The token is good. `props` are the ones your app can read; `expires_at` is when the sign-in ends, in milliseconds since 1970. |
-| the same, plus `"token"` | You sent a code. Keep `token` in a cookie of your own: the code is now used up. |
-| `{ "valid": false, "login_url" }` | Missing, wrong, expired, signed out, or the user was deactivated. Send the person to `login_url` (`null` if you sent no `return_url`). |
+| `{ "valid": true, "next": null, "email", "expires_at", "props" }` | The token is good. `props` are the ones your app can read; `expires_at` is when the sign-in ends, in milliseconds since 1970. |
+| `{ "valid": true, "next", "set_cookie", "token", "email", "expires_at", "props" }` | You sent a code, and it is now used up. Send `set_cookie` as a `Set-Cookie` header (it holds `token`, in the `chancela_app_session` cookie) and redirect to `next`: the same address, without the code. |
+| `{ "valid": false, "next" }` | Missing, wrong, expired, signed out, or the user was deactivated. Send the person to `next`, Chancela's sign-in page. It is `null` only when your app has no registered site. `login_url` carries the same value, for apps written before `next` existed. |
 | `422 return_url_not_allowed` | `return_url` is not on a site registered for your app. |
 
-A token that opens nothing is an ordinary `200` answer, never an error: a `401` always means your *credential* is wrong. How the token reaches you, and what to do with `login_url`, is in [signin-same-domain.md](signin-same-domain.md) and [signin-other-domain.md](signin-other-domain.md).
+A token that opens nothing is an ordinary `200` answer, never an error: a `401` always means your *credential* is wrong. How the token reaches you, and the whole flow with examples, is in [signin.md](signin.md).
 
 ### `GET /users/:email`
 
@@ -133,7 +135,7 @@ Every error has this form. Check `code`, which never changes; `message` is in En
 
 ## Good practice
 
-- If Chancela signs people in for you, call `sessions/check` on every request: it already brings the props.
+- If Chancela signs people in for you, call `sessions/resolve` on every request: it already brings the props.
 - If your app has its own sign-in, ask Chancela when the person signs in (and again from time to time), instead of copying the directory.
 - Treat `"active": false` and `404` as "no access".
 - Everything your app writes, deactivates or removes is recorded in Chancela's audit log under your app's name.

@@ -33,7 +33,7 @@ Please do not open a public issue for a vulnerability. Report it privately throu
 
 - An app that receives `403 user_protected` when trying to deactivate or remove someone can infer that the person is an administrator of Chancela.
 - A schema change is checked and then written in two steps. A prop written by an app in the instant between them could be left outside the new rule.
-- The sign-in for apps keeps nothing on the app's side between sending a person away and receiving them back. An attacker can therefore sign in as themselves and get a victim to open the address they were sent back to, within the code's 60 seconds, leaving the victim signed in to the app as the attacker. [docs/signin-other-domain.md](docs/signin-other-domain.md) says how an app that needs to can close this.
+- The sign-in for apps keeps nothing on the app's side between sending a person away and receiving them back. An attacker can therefore sign in as themselves and get a victim to open the address they were sent back to, within the code's 60 seconds, leaving the victim signed in to the app as the attacker. [docs/signin.md](docs/signin.md) says how an app that needs to can close this.
 - Browsers silently drop a cookie set for a public suffix (`workers.dev`, `com.br`). The panel warns when the shared cookie's domain looks like one; the redirect keeps working.
 - An app cannot end a person's sign-in at Chancela, only its own.
 - Behind a proxy that does not report the public address, no shared cookie is set either.
