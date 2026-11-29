@@ -1,5 +1,7 @@
 # Security
 
+The documentation of the installation is in the [README](README.md) and in [docs/](docs/).
+
 ## Reporting a problem
 
 Please do not open a public issue for a vulnerability. Report it privately through GitHub (**Security** → **Report a vulnerability**) in the repository of the Chancela template. If the problem is in *your organization's* installation (a leaked credential, a wrong permission), talk to its administrators instead.
@@ -20,7 +22,7 @@ Please do not open a public issue for a vulnerability. Report it privately throu
 
 - **Whoever controls the Cloudflare account controls Chancela**: they can change the root e-mail and read the database. Protect that account with two-factor authentication.
 - **Write permission on a prop such as `role` is as powerful as being an administrator** of every system that trusts that prop. Grant the minimum, and read the audit log.
-- **Each app with its own sign-in must verify the e-mail before asking Chancela about it.** See the warning at the top of [API.md](API.md).
+- **Each app with its own sign-in must verify the e-mail before asking Chancela about it.** See the warning at the top of [docs/api.md](docs/api.md).
 - **The shared cookie reaches every site under the parent domain**, and any of those sites can also plant a cookie with that name, signing a visitor in as someone else. Register apps under a domain only when every site under it is yours and trusted. An app elsewhere uses the redirect and is not affected.
 - **An app decides how fresh its answer is.** An app that asks Chancela on every request follows a sign-out at once; one that remembers the answer keeps accepting the person until it asks again.
 - **Registering a site for an app** lets that app send people to sign in and receive them back there. Register only the app's real addresses.
@@ -31,7 +33,7 @@ Please do not open a public issue for a vulnerability. Report it privately throu
 
 - An app that receives `403 user_protected` when trying to deactivate or remove someone can infer that the person is an administrator of Chancela.
 - A schema change is checked and then written in two steps. A prop written by an app in the instant between them could be left outside the new rule.
-- The sign-in for apps keeps nothing on the app's side between sending a person away and receiving them back. An attacker can therefore sign in as themselves and get a victim to open the address they were sent back to, within the code's 60 seconds, leaving the victim signed in to the app as the attacker. [API.md](API.md) says how an app that needs to can close this.
+- The sign-in for apps keeps nothing on the app's side between sending a person away and receiving them back. An attacker can therefore sign in as themselves and get a victim to open the address they were sent back to, within the code's 60 seconds, leaving the victim signed in to the app as the attacker. [docs/signin-other-domain.md](docs/signin-other-domain.md) says how an app that needs to can close this.
 - Browsers silently drop a cookie set for a public suffix (`workers.dev`, `com.br`). The panel warns when the shared cookie's domain looks like one; the redirect keeps working.
 - An app cannot end a person's sign-in at Chancela, only its own.
 - Behind a proxy that does not report the public address, no shared cookie is set either.

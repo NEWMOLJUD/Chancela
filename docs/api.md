@@ -2,7 +2,10 @@
 
 For the developers of the apps that use a Chancela installation. Base address: `https://<your Chancela>/api/v1`.
 
-Your app can use Chancela in two ways, together or apart: **let it sign people in** (see [Signing people in with Chancela](#signing-people-in-with-chancela)), or keep its own sign-in and only ask for the props of an e-mail.
+Your app can use Chancela in two ways, together or apart:
+
+- **Let Chancela sign people in.** One call tells you who is signed in, with their props, or where to send them to sign in. The flow depends on where your app runs: [same domain as Chancela](signin-same-domain.md) or [another domain](signin-other-domain.md).
+- **Keep your own sign-in** and only ask for the props of an e-mail, with the `/users` routes below.
 
 > ## ⚠️ If your app has its own sign-in: verify the e-mail before you ask
 >
@@ -12,13 +15,13 @@ Your app can use Chancela in two ways, together or apart: **let it sign people i
 
 ## Credential
 
-An administrator creates your app in the panel and gives you its credential, which looks like `chk_…`. It is shown once: store it as a secret, on your server only (never in a browser or a mobile app). Send it in every request:
+An administrator creates your app in the panel and gives you its credential, which looks like `chk_…`. It is shown once: store it as a secret, on your server only, never in a browser or a mobile app. Send it in every request:
 
 ```
 Authorization: Bearer chk_...
 ```
 
-If it leaks, ask the administrator to rotate it; the old one stops working at once.
+If it leaks, ask the administrator to rotate it; the old one stops working at once. Wrong credentials are counted per client address: after 20 in ten minutes, that address gets `429 too_many_attempts` until the window ends.
 
 ## What your app can see and do
 
@@ -35,75 +38,37 @@ curl https://chancela.example.org/api/v1/users/ana@example.org \
 { "email": "ana@example.org", "active": true, "props": { "role": "user", "backoffice.usertype": "clerk" } }
 ```
 
-## Signing people in with Chancela
-
-Someone who signed in to Chancela is signed in to your app too, and signing out of Chancela signs them out of your app. Your backend makes **one call**, the same whether your app is on Chancela's domain or anywhere else:
-
-```
-POST /sessions/check        { "token": "…", "return_url": "https://your.app/the/page/they/asked/for" }
-```
-
-Before anything, ask the administrator to register the sites of your app (such as `https://your.app`) in the panel: Chancela only ever sends people back to those.
-
-```js
-// On every request, in your app's backend:
-const token = query.chancela_code ?? cookies["app_session"] ?? cookies["__Secure-chancela-public-session-token"];
-const answer = await fetch("https://chancela.example.org/api/v1/sessions/check", {
-  method: "POST",
-  headers: { Authorization: "Bearer " + CHANCELA_KEY, "Content-Type": "application/json" },
-  body: JSON.stringify({ token, return_url: currentUrl }),
-}).then((response) => response.json());
-
-if (!answer.valid) return redirect(answer.login_url);        // not signed in: send them to Chancela
-if (answer.token) setCookie("app_session", answer.token);    // HttpOnly; Secure; SameSite=Lax
-// answer.email and answer.props: the person is signed in.
-```
-
-What happens behind those lines:
-
-- **Your app is under the same parent domain as Chancela** (`chancela.example.org` and `app.example.org`). When someone signs in to Chancela, their browser gets the cookie `__Secure-chancela-public-session-token` for `example.org`, so it arrives at your app by itself. You send its value and get the person. No redirect, no cookie of your own. This needs a domain of your own: browsers refuse such cookies on shared ones like `workers.dev`.
-- **Your app is anywhere else.** No cookie reaches you, so the answer is `valid: false` with a `login_url`. Send the person there: they sign in at Chancela (or are already signed in) and come back to `return_url` with `?chancela_code=…` added. You send that code as `token`: the answer carries a `token` of your own, which you keep in a cookie and send from then on.
-
-Either way you never handle the sign-in itself, never store who the person is, and never build or validate an address.
-
-### `POST /sessions/check`
-
-| Field | |
-|---|---|
-| `token` | What you have: the shared cookie, your own cookie, or the code that just arrived. May be missing or `null`. |
-| `return_url` | Where the person should land after signing in: usually the address they asked for. Must be on one of your app's registered sites. Optional, but without it there is no `login_url`. |
-
-| Answer | When |
-|---|---|
-| `{ "valid": true, "email", "expires_at", "props" }` | The token is good. `props` are the ones your app can read; `expires_at` is when the sign-in ends, in milliseconds. |
-| the same, plus `"token"` | You sent a code. Keep `token` in a cookie of your own: the code is now used up. |
-| `{ "valid": false, "login_url" }` | Missing, wrong, expired, signed out, or the user was deactivated. Send the person to `login_url` (`null` if you sent no `return_url`). |
-| `422 return_url_not_allowed` | `return_url` is not on a site registered for your app. |
-
-A token that opens nothing is an ordinary `200` answer, never an error: a `401` always means your *credential* is wrong.
-
-### What to know
-
-- **Ask on every request**, or at least often. The answer is only true at the moment you ask: if you remember it for five minutes, someone who signed out of Chancela stays signed in to your app for five minutes.
-- **A code lasts 60 seconds and works once**, only for your app. After trading it, redirect the person to the same address without `chancela_code`, so it does not stay in their address bar and history.
-- **To sign someone out of your app alone**, delete your own cookie. Your app cannot end the person's sign-in at Chancela.
-- **Known limit: someone can be signed in as another person on purpose.** Since your app keeps nothing between sending the person away and receiving them back, an attacker can sign in as themselves, take the address they are sent back to and get a victim to open it within the 60 seconds: the victim is then using the attacker's account without noticing. If that matters for your app (people type things into it that the account's owner should not see), set a random value in a cookie before redirecting, add it to `return_url`, and refuse a code whose `return_url` value does not match the cookie.
-- **The shared cookie reaches every site under the parent domain**, and any of them can also set it. Use it only when every site under that domain is yours.
-- Your app still needs its own protection against forged requests (CSRF) for what people do in it.
-
 ## Routes
 
 The e-mail is the id of a user. It is case-insensitive; encode it in the address (`ana%40example.org`).
 
 | Route | Does | Needs |
 |---|---|---|
+| `POST /sessions/check` | Says who is signed in, or where to send them to sign in. | a valid credential |
 | `GET /users/:email` | The user, with the props you can read. | a valid credential |
 | `PATCH /users/:email` | Changes the props you send. | write on each key sent |
 | `GET /users` | The users, in pages. | "list users" |
 | `POST /users` | Creates a common user. | "create users" |
 | `POST /users/:email/deactivate` | Deactivates the user (reversible, by an administrator). | "deactivate users" |
 | `DELETE /users/:email` | Removes the user for good. | "remove users" |
-| `POST /sessions/check` | Says who is signed in, or where to send them to sign in. See [above](#signing-people-in-with-chancela). | a valid credential |
+
+### `POST /sessions/check`
+
+The whole sign-in for your app, in one call. Send whatever token you have and where the person is; the answer is who they are, or where to send them.
+
+| Field | |
+|---|---|
+| `token` | What you have: the shared cookie's value, your own cookie's value, or the `chancela_code` that just arrived in the address. May be missing or `null`. |
+| `return_url` | Where the person should land after signing in: usually the address they asked for. Must be on one of your app's registered sites. Optional, but without it there is no `login_url`. |
+
+| Answer | When |
+|---|---|
+| `{ "valid": true, "email", "expires_at", "props" }` | The token is good. `props` are the ones your app can read; `expires_at` is when the sign-in ends, in milliseconds since 1970. |
+| the same, plus `"token"` | You sent a code. Keep `token` in a cookie of your own: the code is now used up. |
+| `{ "valid": false, "login_url" }` | Missing, wrong, expired, signed out, or the user was deactivated. Send the person to `login_url` (`null` if you sent no `return_url`). |
+| `422 return_url_not_allowed` | `return_url` is not on a site registered for your app. |
+
+A token that opens nothing is an ordinary `200` answer, never an error: a `401` always means your *credential* is wrong. How the token reaches you, and what to do with `login_url`, is in [signin-same-domain.md](signin-same-domain.md) and [signin-other-domain.md](signin-other-domain.md).
 
 ### `GET /users/:email`
 
