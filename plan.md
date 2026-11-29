@@ -30,7 +30,7 @@ O Chancela **não faz login para os outros apps**. Ele é um diretório: cada ap
 | Identificador | O e-mail é o id do usuário. O app que tem o e-mail consulta e recebe só as chaves a que tem direito. |
 | Remoção | Desativar (reversível, mantém props) e apagar (definitivo, com confirmação) são ações separadas. |
 | Auditoria | Na primeira versão. |
-| Idioma | Interface e código em inglês; este plano em português. |
+| Idioma | A interface funciona em português, inglês e espanhol. Código em inglês; este plano em português. |
 
 ## 3. Como funciona
 
@@ -118,6 +118,18 @@ Credencial: `chk_…` aleatória e longa, mostrada **uma única vez**; o banco g
 
 Registra quem (administrador, app ou sistema), o quê, sobre quem, quando e de onde: logins aceitos e recusados, criação/edição/desativação/remoção de usuários, cada chave de props alterada (inclusive por apps), mudanças de esquema, credenciais criadas/rotacionadas/revogadas. Não pode ser editada nem apagada pelo painel e nunca guarda segredo, credencial ou token.
 
+### 3.8 Idiomas
+
+Todas as telas (login, "sem acesso", painel do administrador, perfil, erros) existem em **português, inglês e espanhol**.
+
+- **Qual idioma aparece:** o que a pessoa escolheu no seletor de idioma (lembrado em um cookie); se ainda não escolheu, o idioma do navegador; se o navegador pedir outro idioma, o padrão da instalação, definido em `label.json` (`"defaultLanguage"`, inglês se ausente).
+- **Onde ficam os textos:** um arquivo por idioma em `sandbox/i18n/` (`en.ts`, `pt.ts`, `es.ts`), com as mesmas chaves. Nenhum texto visível fica solto no código das páginas.
+- **Marca:** a frase e o rodapé de `label.json` aceitam um texto único ou um texto por idioma (`{ "pt": "…", "en": "…", "es": "…" }`).
+- **API dos apps:** não é traduzida. Os erros trazem um código fixo em inglês (ex.: `prop_not_writable`), que é o que o app deve conferir, mais uma mensagem em inglês para quem estiver depurando.
+- **Auditoria:** guarda códigos de ação, não frases; a tela traduz na hora de mostrar, então o mesmo registro é lido nos três idiomas.
+- **O que não é traduzido:** o que o administrador digita (nomes e descrições das props, nomes dos apps) aparece como foi escrito.
+- Datas e números seguem o formato do idioma escolhido.
+
 ## 4. Escolhas do plano (propostas, revisáveis)
 
 - **Um banco**, `chancela`, com as tabelas `users` (email PK, is_admin, authorized_by_environment, active, google_sub, datas), `user_props` (email, key, value em JSON — **uma linha por chave**), `schema_keys`, `apps`, `app_permissions` (app, key, can_read, can_write), `sessions`, `audit`.
@@ -127,7 +139,7 @@ Registra quem (administrador, app ou sistema), o quê, sobre quem, quando e de o
 - **Root é "autorizado pelo ambiente"**: no primeiro login, o e-mail da variável ganha uma linha em `users` com `authorized_by_environment = true`. Todo o poder dele vem daí, e só vale enquanto o e-mail da linha for igual ao da variável; ele nunca recebe `is_admin` gravado no banco. Se a variável mudar, o root antigo deixa de estar autorizado e **perde todas as permissões**: não administra e não entra mais. A linha continua na lista, marcada como "não mais autorizada pelo ambiente", e a mudança vai para a auditoria. Um administrador pode então apagá-la ou convertê-la em usuário normal (o que zera a marca e passa a tratá-la como qualquer cadastro). O novo e-mail da variável vira root no seu primeiro login.
 - **Proteção do painel**: `SameSite=Lax` + conferência de `Origin` + cabeçalho próprio nas chamadas que alteram dados; política de segurança de conteúdo restrita; nada de script de terceiros.
 - **Limpeza**: um `cron` diário apaga sessões vencidas.
-- **Código** em `sandbox/`, em módulos pequenos no estilo do Gatefold: `main.ts` (rotas), `config.ts` (segredos), `google.ts`, `sessions.ts`, `users.ts`, `schema.ts`, `apps.ts`, `api.ts`, `audit.ts`, `label.ts`, `pages.ts`/`html.ts`, `security.ts`, `throttle.ts`, cada um com seu `*.test.ts`. O exemplo do encurtador de links é removido.
+- **Código** em `sandbox/`, em módulos pequenos no estilo do Gatefold: `main.ts` (rotas), `config.ts` (segredos), `google.ts`, `sessions.ts`, `users.ts`, `schema.ts`, `apps.ts`, `api.ts`, `audit.ts`, `label.ts`, `pages.ts`/`html.ts`, `security.ts`, `throttle.ts`, `i18n.ts` e `i18n/` (textos), cada um com seu `*.test.ts`. O exemplo do encurtador de links é removido.
 - Reaproveitar do Gatefold (mesmo autor, licença MIT), adaptando: `sandbox/label.ts`, `sandbox/html.ts`, `sandbox/security.ts`, `sandbox/throttle.ts`, `sandbox/audit.ts` e a pasta `sites/label/`.
 
 ## 5. Riscos e pontos de atenção
@@ -143,12 +155,14 @@ Registra quem (administrador, app ou sistema), o quê, sobre quem, quando e de o
 9. **Apagar é definitivo e desativar guarda o e-mail para sempre.** A organização precisa decidir sua política (LGPD); a auditoria continua contendo o e-mail mesmo depois de apagar o usuário.
 10. **Plano gratuito da Cloudflare**: 10 ms de CPU por requisição e 50 chamadas externas. O desenho cabe (uma chamada ao Google por login, hash simples), mas listas grandes precisam de paginação desde o início.
 11. **Atualizações do template**: o Gatefold tem seu próprio mecanismo (`gatefold/update.ts`, `doctor.ts`) para as organizações receberem versões novas sem perder a marca. O Chancela vai precisar do equivalente; sem ele, cada organização fica presa na versão em que criou o repositório.
+12. **Três idiomas triplicam o texto a manter.** Toda tela nova precisa das três traduções, e o esquecimento mais comum é uma chave faltando em um idioma. Um teste automático deve falhar quando os três arquivos não tiverem exatamente as mesmas chaves. As traduções para espanhol feitas por um agente precisam de revisão de alguém fluente antes de uma organização real usar.
 
 ## 6. Fora da primeira versão
 
 - Outros tipos de login (`CHANCELA_INTERNAL_AUTH_TYPE` diferente de `google`).
 - Login único para outros apps (OAuth2/OpenID Connect).
 - Usuário editando os próprios props.
+- Outros idiomas além dos três; tradução das descrições das props.
 - Objetos aninhados no esquema; edição em lote; importação/exportação.
 - Mecanismo de atualização do template (item 11 acima).
 - Avisos aos apps quando um usuário muda (webhooks).
@@ -158,7 +172,7 @@ Registra quem (administrador, app ou sistema), o quê, sobre quem, quando e de o
 Cada etapa termina com `npm run test` passando.
 
 0. **Preparação (autor):** `npm run update` para trazer `sites`; `npm run rename chancela`; criar o cliente OAuth no Google.
-1. **Base:** remover o exemplo; `sites/label/` com marca neutra; `label.ts`, `html.ts`, `security.ts`; `config.ts` lendo as quatro variáveis com erros claros.
+1. **Base:** remover o exemplo; `sites/label/` com marca neutra; `label.ts`, `html.ts`, `security.ts`; `config.ts` lendo as quatro variáveis com erros claros; `i18n.ts` com os três idiomas e o seletor, para que toda tela das etapas seguintes já nasça traduzida.
 2. **Login:** fluxo Google, sessões, root, páginas de login e "sem acesso". Testes com o Google simulado (`deps/testing.ts`).
 3. **Usuários:** tabelas, rotas `/api/admin/users`, tela Users, página `/me`.
 4. **Esquema:** validação, regras de mudança, tela Schema, formulário de props gerado pelo esquema.
@@ -168,6 +182,6 @@ Cada etapa termina com `npm run test` passando.
 
 ## 8. Como verificar no fim
 
-- `npm run test`: login (aceito, e-mail fora do cadastro, e-mail não verificado, `state` errado), root não removível, root antigo sem acesso depois que a variável muda, validação e mudanças de esquema, permissões por chave (ler o que pode, 403 no resto), escritas simultâneas em chaves diferentes, credencial revogada, auditoria sem segredos.
+- `npm run test`: login (aceito, e-mail fora do cadastro, e-mail não verificado, `state` errado), root não removível, root antigo sem acesso depois que a variável muda, validação e mudanças de esquema, permissões por chave (ler o que pode, 403 no resto), escritas simultâneas em chaves diferentes, credencial revogada, auditoria sem segredos, os três arquivos de idioma com as mesmas chaves, escolha do idioma (cookie, navegador, padrão).
 - `npm run dev` com as quatro variáveis definidas pelo autor (`npm run secret set NOME`): entrar como root, criar esquema com `role`, criar usuário, criar app com leitura de `role`, consultar com `curl` e conferir o registro na auditoria.
 - Publicado: repetir o roteiro no endereço do Worker.
