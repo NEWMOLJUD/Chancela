@@ -173,7 +173,7 @@ Quem entrou no Chancela está dentro dos outros apps também, e sair do Chancela
 - Login único completo no padrão OAuth2/OpenID Connect, e sair de tudo a partir de um app. (O login para os outros apps existe, mais simples: seção 3.9.)
 - Usuário editando os próprios props.
 - Outros idiomas além dos três; tradução das descrições das props.
-- Objetos aninhados no esquema; edição em lote; importação/exportação.
+- Objetos aninhados no esquema; edição em lote; importação/exportação de usuários (o esquema, este sim, se exporta e importa como JSON Schema).
 - Mecanismo de atualização do template (item 11 acima).
 - Avisos aos apps quando um usuário muda (webhooks).
 

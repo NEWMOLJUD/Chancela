@@ -43,6 +43,7 @@ function problem(data) {
   let text = t(`error.${data.error}`);
   if (text === `error.${data.error}`) text = `${t("error.unexpected")} (${data.error})`;
   if (data.key) text += ` — ${data.key}`;
+  if (data.keyword) text += ` (${data.keyword})`;
   if (data.problem) text += ` (${t(`error.value.${data.problem}`)})`;
   if (data.count) text += ` ${t("error.affected", { count: data.count })}`;
   if (data.emails?.length) text += ` ${data.emails.join(", ")}${data.count > data.emails.length ? "…" : ""}`;
@@ -228,8 +229,14 @@ async function showSchema() {
     const result = await call("DELETE", `/api/admin/schema/${encodeURIComponent(def.key)}`);
     result.ok ? show() : root.prepend(notice(problem(result.data)));
   };
+  const picker = h("input", { type: "file", accept: ".json,application/json,application/schema+json", hidden: true, onchange: () => picker.files[0] && importFile(picker.files[0]) });
   root.replaceChildren(
-    h("div", { class: "toolbar" }, h("h2", {}, t("nav.schema")), button(t("schema.new"), () => editKey(null), "primary")),
+    h("div", { class: "toolbar" }, h("h2", {}, t("nav.schema")),
+      h("div", { class: "buttons" },
+        h("a", { class: "button", href: "/api/admin/schema/export", download: "chancela-schema.json", title: t("schema.export_hint") }, t("schema.export")),
+        button(t("schema.import"), () => picker.click()),
+        button(t("schema.new"), () => editKey(null), "primary"))),
+    picker,
     h("p", { class: "muted" }, t("schema.intro")),
     h("table", {},
       h("thead", {}, h("tr", {}, ["schema.key", "schema.type", "schema.default", "schema.description"].map((key) => h("th", {}, t(key))), h("th", {}))),
@@ -240,6 +247,43 @@ async function showSchema() {
         h("td", {}, def.description),
         h("td", { class: "actions" }, button(t("common.edit"), () => editKey(def)), button(t("common.delete"), () => remove(def), "danger"))))
         : h("tr", {}, h("td", { colSpan: 5, class: "muted" }, t("schema.none"))))));
+}
+
+/** Reads a file made by the export, shows what importing it would do, and applies it only when asked. */
+async function importFile(file) {
+  let doc;
+  try {
+    doc = JSON.parse(await file.text());
+  } catch {
+    return root.prepend(notice(problem({ error: "invalid_file" })));
+  }
+  const preview = await call("POST", "/api/admin/schema/import?dryRun=1", doc);
+  if (!preview.ok) return root.prepend(notice(problem(preview.data)));
+  const { created, updated, unchanged, absent, filled } = preview.data;
+  const message = h("div");
+  const keys = (title, names, kind = "") => names.length
+    ? h("div", { class: "field" }, h("span", { class: "label" }, title), h("p", {}, names.map((name) => [badge(name, kind), " "])))
+    : null;
+  const apply = async () => {
+    const result = await call("POST", "/api/admin/schema/import", doc);
+    if (!result.ok) return message.replaceChildren(notice(problem(result.data)));
+    await show();
+    root.prepend(notice(t("schema.import_done"), "ok"));
+  };
+  const changes = created.length + updated.length > 0;
+  root.replaceChildren(
+    h("div", { class: "toolbar" }, h("h2", {}, t("schema.import_title")), button(t("common.back"), show)),
+    message,
+    h("div", { class: "card" },
+      h("p", {}, t("schema.import_intro", { file: file.name })),
+      keys(t("schema.import_created"), created),
+      keys(t("schema.import_updated"), updated, "warn"),
+      keys(t("schema.import_unchanged"), unchanged),
+      keys(t("schema.import_absent"), absent),
+      filled > 0 ? h("p", {}, t("schema.import_filled", { count: filled })) : null,
+      changes
+        ? h("div", { class: "buttons" }, button(t("schema.import_apply"), apply, "primary"))
+        : h("p", { class: "muted" }, t("schema.import_nothing"))));
 }
 
 function editKey(def) {

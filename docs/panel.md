@@ -37,6 +37,33 @@ A typical first schema:
 - **Changing a type or narrowing the allowed values** is refused while a stored value would no longer fit. The panel names the users; fix their values first, then change the key.
 - **Removing a key** erases its value from every user and every app's permission on it. The panel shows both counts and asks for confirmation. There is no undo.
 
+### Export and import (JSON)
+
+The schema is the specification of the props, and **Export JSON** downloads it as `chancela-schema.json`, a [JSON Schema](https://json-schema.org/) document (draft 2020-12) that describes the props object of one user. Any JSON Schema validator can use it to check props before sending them, and you can keep it in version control or carry it to another installation.
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "role": { "type": "string", "enum": ["user", "administrator"], "maxLength": 4000, "default": "user", "x-chancela-selfVisible": true },
+    "backoffice.tags": { "type": "array", "items": { "type": "string", "maxLength": 4000 }, "maxItems": 200, "x-chancela-selfVisible": false }
+  },
+  "required": ["role"],
+  "additionalProperties": false
+}
+```
+
+- `x-chancela-selfVisible` is Chancela's own field ("visible to the user"). Validators ignore it, except those in a strict mode, such as Ajv's default: there, register it (`ajv.addKeyword("x-chancela-selfVisible")`).
+- The limit on the total size of one user's props (64,000 characters) has no JSON Schema keyword; it is written in the document's `description`.
+
+**Import JSON** reads a file in the same form. It first shows what it would do (new keys, keys that change, keys already the same) and changes nothing until you confirm. Then:
+
+- **All or nothing.** It follows the same rules as changing one key at a time: a required key needs a default, which is written to the users that lack it, and a change that a stored value would no longer fit is refused, naming the users. If one key is refused, no key is changed.
+- **It never removes a key.** A key that is in Chancela and not in the file stays as it is; the preview lists it so you can delete it by hand. Removing a key erases data, so it is never a side effect of an import.
+- **It refuses what Chancela cannot enforce.** A rule that Chancela does not apply (`pattern`, `minimum`, nested objects, a `maxItems` of its own…) makes the import fail with the key and the rule, instead of being silently ignored.
+- New keys come after the existing ones, in the order of the file. Each key created or changed appears in the audit log, marked as imported.
+
 ## 2. Users
 
 Each user is an e-mail. The e-mail is case-insensitive and is the user's id everywhere, including the API.
@@ -87,4 +114,4 @@ Read only. Every sign-in (accepted or refused), every change to users, props, sc
 - **No backups.** Chancela keeps no copy of what is deleted.
 - **Personal data.** Deleting a user is final, but the audit log keeps their e-mail. Deactivating keeps e-mail and props indefinitely. Decide your organization's policy.
 - **Spanish** was translated by an AI agent. Have a fluent person review `sandbox/i18n/es.ts` before real use.
-- **Not in this version:** other kinds of sign-in, signing someone out of everything from an app, users editing their own props, nested props, bulk edits, import and export, webhooks, and receiving new versions of this template without redoing your brand.
+- **Not in this version:** other kinds of sign-in, signing someone out of everything from an app, users editing their own props, nested props, bulk edits of users, import and export of users, webhooks, and receiving new versions of this template without redoing your brand.

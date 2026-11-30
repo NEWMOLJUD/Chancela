@@ -5,8 +5,9 @@ import { auditStatement, listAudit, type Actor } from "./audit.ts";
 import { photoResponse } from "./photos.ts";
 import { likeText, type Statement } from "./db.ts";
 import {
-  createKey, defaultProps, deleteKey, keyImpact, loadSchema, parseDefinition, planProps, propsStatements, updateKey,
+  createKey, defaultProps, deleteKey, importSchema, keyImpact, loadSchema, parseDefinition, planProps, propsStatements, updateKey,
 } from "./schema.ts";
+import { fromJsonSchema, toJsonSchema } from "./schema-json.ts";
 import { clientAddress, isObject, isOwnRequest, normalizeEmail, readObject } from "./security.ts";
 import { viewerOf, type Viewer } from "./sessions.ts";
 import { MAX_ORIGINS, parseOrigin } from "./sso.ts";
@@ -143,6 +144,25 @@ export function registerAdmin(route: Route, db: () => Database, rootEmail: () =>
     if (typeof def === "string") return fail(422, def);
     const result = await createKey(db(), def, auditStatement(actor, "schema.key_created", def.key, { definition: def }));
     return result.ok ? Response.json(result, { status: 201 }) : fail(409, result.code);
+  }));
+
+  // The schema as a JSON Schema file, the specification of the props (see schema-json.ts).
+  route("GET", "/api/admin/schema/export", admin(async () =>
+    new Response(JSON.stringify(toJsonSchema(await loadSchema(db())), null, 2) + "\n", {
+      headers: { "Content-Type": "application/schema+json; charset=utf-8", "Content-Disposition": 'attachment; filename="chancela-schema.json"' },
+    })));
+
+  // The body is a file made by the export. Creates and changes keys, all or
+  // nothing; it never removes one. `?dryRun=1` only answers what it would do.
+  route("POST", "/api/admin/schema/import", admin(async ({ actor }, request) => {
+    const body = await readObject(request);
+    if (!body) return fail(422, "invalid_file");
+    const defs = fromJsonSchema(body);
+    if (!Array.isArray(defs)) return fail(422, defs.code, { key: defs.key, keyword: defs.keyword });
+    const dryRun = new URL(request.url).searchParams.get("dryRun") === "1";
+    const result = await importSchema(db(), defs, (def, created) =>
+      auditStatement(actor, created ? "schema.key_created" : "schema.key_updated", def.key, { definition: def, imported: true }), dryRun);
+    return result.ok ? Response.json(result) : fail(409, result.code, { key: result.key, count: result.count, emails: result.emails });
   }));
 
   route("GET", "/api/admin/schema/:key/impact", admin(async (_call, _request, params) => {

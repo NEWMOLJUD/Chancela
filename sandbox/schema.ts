@@ -27,8 +27,8 @@ export type Schema = Map<string, KeyDef>;
 
 /** A dot is only part of the name (a convention to group the props of one system): it nests nothing. */
 const KEY_NAME = /^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*$/;
-const MAX_TEXT = 4000;
-const MAX_ITEMS = 200;
+export const MAX_TEXT = 4000;
+export const MAX_ITEMS = 200;
 /** All the props of one user, as JSON, must fit in this many characters. */
 export const MAX_PROPS_SIZE = 64_000;
 
@@ -129,6 +129,22 @@ function writeParams(def: KeyDef) {
   ] as const;
 }
 
+const insertStatement = (def: KeyDef, position: number): Statement =>
+  [`INSERT INTO schema_keys (key, type, required, default_value, description, self_visible, allowed, max_length, position)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, def.key, ...writeParams(def), position];
+
+const updateStatement = (def: KeyDef): Statement =>
+  [`UPDATE schema_keys SET type = ?, required = ?, default_value = ?, description = ?, self_visible = ?, allowed = ?, max_length = ?
+    WHERE key = ?`, ...writeParams(def), def.key];
+
+/** Writes the default of a required key to every user that has no value for it. */
+const fillStatement = (def: KeyDef): Statement =>
+  ["INSERT OR IGNORE INTO user_props (email, key, value) SELECT email, ?, ? FROM users", def.key, JSON.stringify(def.default)];
+
+/** The e-mails, in order, whose stored value would no longer fit `def`. */
+const invalidEmails = (def: KeyDef, values: Record<string, unknown>[]) =>
+  values.filter((row) => checkValue(def, JSON.parse(row.value as string)) !== null).map((row) => row.email as string);
+
 export type SchemaChange =
   | { ok: true; filled: number }
   | { ok: false; code: "key_exists" | "key_not_found" | "required_needs_default" | "users_would_be_invalid"; count?: number; emails?: string[] };
@@ -146,13 +162,8 @@ export async function createKey(db: Database, def: KeyDef, audit: Statement): Pr
   ]);
   if (existing.length > 0) return { ok: false, code: "key_exists" };
 
-  const statements: Statement[] = [
-    [`INSERT INTO schema_keys (key, type, required, default_value, description, self_visible, allowed, max_length, position)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, def.key, ...writeParams(def), position as number],
-  ];
-  if (def.required) {
-    statements.push(["INSERT OR IGNORE INTO user_props (email, key, value) SELECT email, ?, ? FROM users", def.key, JSON.stringify(def.default)]);
-  }
+  const statements: Statement[] = [insertStatement(def, position as number)];
+  if (def.required) statements.push(fillStatement(def));
   await db.batch([...statements, audit]);
   return { ok: true, filled: def.required ? (users as number) : 0 };
 }
@@ -170,22 +181,73 @@ export async function updateKey(db: Database, def: KeyDef, audit: Statement, dry
   ]);
   if (existing.length === 0) return { ok: false, code: "key_not_found" };
 
-  const invalid = values.filter((row) => checkValue(def, JSON.parse(row.value as string)) !== null).map((row) => row.email as string);
+  const invalid = invalidEmails(def, values);
   if (invalid.length > 0) return { ok: false, code: "users_would_be_invalid", count: invalid.length, emails: invalid.slice(0, 20) };
 
   const missing = def.required ? (users as number) - values.length : 0;
   if (missing > 0 && def.default === null) return { ok: false, code: "required_needs_default", count: missing };
   if (dryRun) return { ok: true, filled: missing };
 
-  const statements: Statement[] = [
-    [`UPDATE schema_keys SET type = ?, required = ?, default_value = ?, description = ?, self_visible = ?, allowed = ?, max_length = ?
-      WHERE key = ?`, ...writeParams(def), def.key],
-  ];
-  if (missing > 0) {
-    statements.push(["INSERT OR IGNORE INTO user_props (email, key, value) SELECT email, ?, ? FROM users", def.key, JSON.stringify(def.default)]);
-  }
+  const statements: Statement[] = [updateStatement(def)];
+  if (missing > 0) statements.push(fillStatement(def));
   await db.batch([...statements, audit]);
   return { ok: true, filled: missing };
+}
+
+/** Whether two definitions say exactly the same thing. */
+const sameDefinition = (a: KeyDef, b: KeyDef) =>
+  a.type === b.type && a.required === b.required && JSON.stringify(a.default) === JSON.stringify(b.default) &&
+  a.description === b.description && a.selfVisible === b.selfVisible &&
+  JSON.stringify(a.allowed) === JSON.stringify(b.allowed) && a.maxLength === b.maxLength;
+
+export type ImportResult =
+  | { ok: true; created: string[]; updated: string[]; unchanged: string[]; absent: string[]; filled: number }
+  | { ok: false; code: "required_needs_default" | "users_would_be_invalid"; key: string; count?: number; emails?: string[] };
+
+/**
+ * Brings the schema in line with `defs`, all or nothing: creates the keys that
+ * do not exist (after the others, in the order given) and changes the ones
+ * that differ, with the same rules as `createKey` and `updateKey`. A key that
+ * is not in `defs` is left as it is and only reported in `absent`: removing a
+ * key erases data, so it is never a side effect of an import. With `dryRun`
+ * nothing is written.
+ */
+export async function importSchema(
+  db: Database, defs: KeyDef[], audit: (def: KeyDef, created: boolean) => Statement, dryRun = false,
+): Promise<ImportResult> {
+  const [rows, [{ users }], [{ position }], ...values] = await db.batch([
+    schemaStatement,
+    ["SELECT COUNT(*) AS users FROM users"],
+    ["SELECT COALESCE(MAX(position), 0) + 1 AS position FROM schema_keys"],
+    ...defs.map((def): Statement => ["SELECT email, value FROM user_props WHERE key = ? ORDER BY email", def.key]),
+  ]);
+  const current = schemaFromRows(rows);
+  const result = { ok: true as const, created: [] as string[], updated: [] as string[], unchanged: [] as string[], absent: [] as string[], filled: 0 };
+  const statements: Statement[] = [];
+  let next = position as number;
+
+  for (const [index, def] of defs.entries()) {
+    const existing = current.get(def.key);
+    if (existing && sameDefinition(existing, def)) {
+      result.unchanged.push(def.key);
+      continue;
+    }
+    const invalid = invalidEmails(def, values[index]);
+    if (invalid.length > 0) return { ok: false, code: "users_would_be_invalid", key: def.key, count: invalid.length, emails: invalid.slice(0, 20) };
+    const missing = def.required ? (users as number) - values[index].length : 0;
+    if (def.required && def.default === null && (missing > 0 || !existing)) {
+      return { ok: false, code: "required_needs_default", key: def.key, ...(missing > 0 ? { count: missing } : {}) };
+    }
+    statements.push(existing ? updateStatement(def) : insertStatement(def, next++));
+    if (missing > 0) statements.push(fillStatement(def));
+    statements.push(audit(def, !existing));
+    (existing ? result.updated : result.created).push(def.key);
+    result.filled += missing;
+  }
+  const given = new Set(defs.map((def) => def.key));
+  result.absent = [...current.keys()].filter((key) => !given.has(key));
+  if (!dryRun && statements.length > 0) await db.batch(statements);
+  return result;
 }
 
 /** How many users hold a value of this key and how many apps have a permission on it. */

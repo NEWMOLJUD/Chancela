@@ -70,6 +70,7 @@ table.plain th { width: 40%; font-weight: 600; }
 .notice { padding: .7rem .9rem; border-radius: 8px; margin: 0 0 1rem; }
 .notice.error { border: 1px solid var(--danger); color: var(--danger); }
 .notice.warn { background: var(--warning-bg); color: var(--warning-text); }
+.notice.ok { border: 1px solid var(--brand); }
 .setup h2 { font-size: 1rem; margin: 1rem 0 .3rem; }
 .setup ul { margin: 0; padding-left: 1.1rem; }
 .setup li { margin: .35rem 0; }
