@@ -173,6 +173,27 @@ export default function (tests: Tests) {
     assert.equal((await panel(app, root, "GET", "/api/admin/users")).status, 401, "the old cookie no longer works");
   });
 
+  scenario(tests, "with a public address set, Google, the panel and the apps all receive it, not the address the server sees", async (app, google) => {
+    const sent = new URL((await app.fetch("/auth/google/start")).headers.get("Location")!).searchParams;
+    assert.equal(sent.get("redirect_uri"), "https://id.example.org/auth/google/callback");
+    const root = await rootSession(app, google);
+    assert.equal(new URLSearchParams(await google.calls[0].text()).get("redirect_uri"), "https://id.example.org/auth/google/callback", "the same one when trading the code");
+
+    const change = (origin: string) => app.fetch("/api/admin/users", {
+      method: "POST", headers: { Cookie: root, "X-Chancela-Request": "1", "Content-Type": "application/json", Origin: origin }, body: JSON.stringify({ email: `${new URL(origin).hostname}@example.org` }),
+    });
+    assert.equal((await change("https://id.example.org")).status, 201, "a change from the public address is our own");
+    assert.equal((await change("https://evil.example")).status, 403, "another site is still refused");
+    assert.equal((await panel(app, root, "GET", "/api/admin/apps")).body.sso, { origin: "https://id.example.org" });
+  }, { ...SECRETS, CHANCELA_PUBLIC_ORIGIN: "https://id.example.org/" });
+
+  test("a public address that is not just a site stops the sign-in and is reported by name, without its value", { secrets: { ...SECRETS, CHANCELA_PUBLIC_ORIGIN: "http://id.example.org/some/page" } }, async (app) => {
+    const page = await (await app.fetch("/login", { headers: { "Accept-Language": "en" } })).text();
+    assert(page.includes("CHANCELA_PUBLIC_ORIGIN") && page.includes("expected only the address of the site"), "the setting and what is expected");
+    assert(!page.includes("id.example.org/some/page"), "no value appears");
+    assert.equal((await app.fetch("/auth/google/start")).headers.get("Location"), "/login?error=config");
+  });
+
   scenario(tests, "the daily cleanup removes expired sessions and keeps the valid ones", async (app, google) => {
     const root = await rootSession(app, google);
     await app.runCron("2020-01-01T03:00:00Z");

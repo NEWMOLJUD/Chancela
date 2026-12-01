@@ -3,7 +3,7 @@ import type { Handler } from "../deps/server.ts";
 import { registerAdmin } from "./admin.ts";
 import { registerApi } from "./api.ts";
 import { recordAudit } from "./audit.ts";
-import { readConfig, readRootEmail } from "./config.ts";
+import { ownOrigin, readConfig, readPublicOrigin, readRootEmail } from "./config.ts";
 import { openDb } from "./db.ts";
 import { callbackUrl, finishGoogle, startGoogle } from "./google.ts";
 import { isLanguage, LANGUAGE_COOKIE, pickLanguage, translator } from "./i18n.ts";
@@ -30,6 +30,7 @@ type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "*";
 export default function main({ server, databases, secrets, http, cron }: Deps) {
   const db = () => openDb(databases);
   const rootEmail = () => readRootEmail(secrets);
+  const publicOrigin = () => readPublicOrigin(secrets);
   /** Every answer of a route leaves with the security headers. */
   const route = (method: Method, path: string, handler: Handler) =>
     server.route(method, path, async (request, params) => withSecurityHeaders(await handler(request, params)));
@@ -48,7 +49,7 @@ export default function main({ server, databases, secrets, http, cron }: Deps) {
 
   route("GET", "/login", async (request) => {
     if (await viewerOf(db(), request, rootEmail())) return redirect("/");
-    return loginPage(frame(request), readConfig(secrets), new URL(request.url).searchParams.get("error"), callbackUrl(request));
+    return loginPage(frame(request), readConfig(secrets), new URL(request.url).searchParams.get("error"), callbackUrl(ownOrigin(request, secrets)));
   });
 
   route("GET", "/me", async (request) => {
@@ -83,15 +84,15 @@ export default function main({ server, databases, secrets, http, cron }: Deps) {
 
   // ---- Sign-in ----------------------------------------------------------------
 
-  route("GET", "/auth/google/start", (request) => startGoogle(request, readConfig(secrets)));
-  route("GET", "/auth/google/callback", (request) => finishGoogle(request, readConfig(secrets), db(), http));
+  route("GET", "/auth/google/start", (request) => startGoogle(request, readConfig(secrets), ownOrigin(request, secrets)));
+  route("GET", "/auth/google/callback", (request) => finishGoogle(request, readConfig(secrets), ownOrigin(request, secrets), db(), http));
 
   // Where an app sends a person to sign in; they go back to it with a one-time code.
   route("GET", "/auth/app/start", (request) =>
     startAppLogin(request, db(), rootEmail(), (error, status) => appLoginErrorPage(frame(request), error, status)));
 
   route("POST", "/auth/logout", async (request) => {
-    if (!isOwnRequest(request)) return Response.json({ error: "bad_origin" }, { status: 403 });
+    if (!isOwnRequest(request, publicOrigin())) return Response.json({ error: "bad_origin" }, { status: 403 });
     const viewer = await viewerOf(db(), request, rootEmail());
     await endSession(db(), request);
     if (viewer) await recordAudit(db(), { type: "user", id: viewer.email, ip: clientAddress(request) }, "login.ended", viewer.email);
@@ -102,9 +103,9 @@ export default function main({ server, databases, secrets, http, cron }: Deps) {
 
   // ---- The panel's routes and the apps' API -------------------------------------
 
-  registerAdmin(route, db, rootEmail);
-  registerTokens(route, db, rootEmail);
-  registerApi(route, db, rootEmail);
+  registerAdmin(route, db, rootEmail, publicOrigin);
+  registerTokens(route, db, rootEmail, publicOrigin);
+  registerApi(route, db, rootEmail, publicOrigin);
   route("*", "/api/*", () => Response.json({ error: { code: "not_found", message: "This route does not exist." } }, { status: 404 }));
 
   route("*", "/*", (request) => notFoundPage(frame(request)));

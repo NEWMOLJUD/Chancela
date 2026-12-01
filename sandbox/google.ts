@@ -22,11 +22,11 @@ const ISSUERS = ["https://accounts.google.com", "accounts.google.com"];
 /** Why a sign-in was refused. The login page shows a message for each. */
 export type LoginError = "config" | "state" | "google" | "unverified" | "no_access" | "account_mismatch";
 
-/** The redirect URI sent to Google. The setup instructions on the login page show this same value. */
-export const callbackUrl = (request: Request) => `${new URL(request.url).origin}/auth/google/callback`;
+/** The redirect URI sent to Google, for Chancela's own address (see `ownOrigin`). The setup instructions on the login page show this same value. */
+export const callbackUrl = (origin: string) => `${origin}/auth/google/callback`;
 const failed = (error: LoginError) => redirect(`/login?error=${error}`, [cookie(OAUTH_COOKIE, "", 0)]);
 
-export async function startGoogle(request: Request, config: Config): Promise<Response> {
+export async function startGoogle(request: Request, config: Config, origin: string): Promise<Response> {
   if (!config.ok) return failed("config");
   const state = randomToken();
   const nonce = randomToken();
@@ -34,7 +34,7 @@ export async function startGoogle(request: Request, config: Config): Promise<Res
   const url = new URL(AUTHORIZE_URL);
   url.search = new URLSearchParams({
     client_id: config.clientId,
-    redirect_uri: callbackUrl(request),
+    redirect_uri: callbackUrl(origin),
     response_type: "code",
     scope: SCOPES,
     state,
@@ -64,7 +64,7 @@ function readClaims(idToken: unknown): Claims | null {
   }
 }
 
-export async function finishGoogle(request: Request, config: Config, db: Database, http: Http): Promise<Response> {
+export async function finishGoogle(request: Request, config: Config, origin: string, db: Database, http: Http): Promise<Response> {
   if (!config.ok) return failed("config");
   const ip = clientAddress(request);
   const refuse = async (error: LoginError, who = "") => {
@@ -85,7 +85,7 @@ export async function finishGoogle(request: Request, config: Config, db: Databas
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "authorization_code", code, client_id: config.clientId, client_secret: config.clientSecret,
-      redirect_uri: callbackUrl(request), code_verifier: verifier,
+      redirect_uri: callbackUrl(origin), code_verifier: verifier,
     }).toString(),
   }).catch(() => null);
   if (!answer || !answer.ok) return refuse("google");

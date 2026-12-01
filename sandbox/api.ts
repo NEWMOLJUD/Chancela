@@ -52,7 +52,7 @@ function notWritable(changes: Record<string, unknown>, permissions: Permissions)
   return null;
 }
 
-export function registerApi(route: Route, db: () => Database, rootEmail: () => string | null) {
+export function registerApi(route: Route, db: () => Database, rootEmail: () => string | null, publicOrigin: () => string | null) {
   /** Runs `handler` only for a valid credential (and, when asked, only for an app that holds `power`). */
   const api = (power: Power | null, doing: string, handler: (call: Call, request: Request, params: Record<string, string>) => Promise<Response>): Handler =>
     async (request, params) => {
@@ -167,7 +167,7 @@ export function registerApi(route: Route, db: () => Database, rootEmail: () => s
     // Without return_url the person lands on the front page of the app's first site.
     const { back, refused } = returnFor(body.return_url, origins.map((row) => row.origin));
     if (refused) return apiError(422, "return_url_not_allowed", "'return_url' must be an address on one of the sites registered for this app.");
-    const login = back ? loginUrl(new URL(request.url).origin, app.id, back) : null;
+    const login = back ? loginUrl(publicOrigin() ?? new URL(request.url).origin, app.id, back) : null;
 
     const token = typeof body.token === "string" && /^[A-Za-z0-9_-]{20,100}$/.test(body.token) ? body.token : null;
     const found = token ? await checkSession(db(), token, app, permissions, rootEmail()) : null;
