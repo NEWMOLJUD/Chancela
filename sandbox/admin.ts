@@ -23,14 +23,14 @@ type Call = { viewer: Viewer; actor: Actor };
 
 const fail = (status: number, error: string, extra: Record<string, unknown> = {}) => Response.json({ error, ...extra }, { status });
 
-export function registerAdmin(route: Route, db: () => Database, rootEmail: () => string | null) {
+export function registerAdmin(route: Route, db: () => Database, rootEmail: () => string | null, publicOrigin: () => string | null) {
   /**
    * Runs `handler` only for the root or an administrator. A call that changes
    * data must also come from Chancela's own pages (see `isOwnRequest`).
    */
   const admin = (handler: (call: Call, request: Request, params: Record<string, string>) => Promise<Response>): Handler =>
     async (request, params) => {
-      if (request.method !== "GET" && !isOwnRequest(request)) return fail(403, "bad_origin");
+      if (request.method !== "GET" && !isOwnRequest(request, publicOrigin())) return fail(403, "bad_origin");
       const viewer = await viewerOf(db(), request, rootEmail());
       if (!viewer) return fail(401, "signed_out");
       if (viewer.role === "user") return fail(403, "not_admin");
@@ -204,7 +204,8 @@ export function registerAdmin(route: Route, db: () => Database, rootEmail: () =>
     return name.length >= 1 && name.length <= 60 ? name : null;
   };
 
-  // `sso.origin` is the address the apps call, as the panel is open at it now.
+  // `sso.origin` is the address the apps call: the public one when the
+  // installation sets it, otherwise the one the panel is open at now.
   route("GET", "/api/admin/apps", admin(async (_call, request) => {
     const [apps, permissions, origins] = await db().batch([
       [`SELECT ${APP_COLUMNS} FROM apps ORDER BY name`],
@@ -214,7 +215,7 @@ export function registerAdmin(route: Route, db: () => Database, rootEmail: () =>
     const of = (app: AppRow) => origins.filter((row) => row.app_id === app.id).map((row) => row.origin as string);
     return Response.json({
       apps: (apps as AppRow[]).map((app) => appView(app, permissions.filter((row) => row.app_id === app.id), of(app))),
-      sso: { origin: new URL(request.url).origin },
+      sso: { origin: publicOrigin() ?? new URL(request.url).origin },
     });
   }));
 

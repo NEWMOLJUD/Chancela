@@ -58,11 +58,11 @@ export async function checkApiToken(
 export const expiredTokensStatement = (now: number): Statement => ["DELETE FROM api_tokens WHERE expires_at < ?", now];
 
 /** The routes behind "API tokens" in the person's own profile, under /api/me/tokens. */
-export function registerTokens(route: Route, db: () => Database, rootEmail: () => string | null) {
+export function registerTokens(route: Route, db: () => Database, rootEmail: () => string | null, publicOrigin: () => string | null) {
   /** Runs `handler` for whoever is signed in. A call that changes data must come from Chancela's own pages. */
   const self = (handler: (email: string, request: Request, params: Record<string, string>) => Promise<Response>): Handler =>
     async (request, params) => {
-      if (request.method !== "GET" && !isOwnRequest(request)) return fail(403, "bad_origin");
+      if (request.method !== "GET" && !isOwnRequest(request, publicOrigin())) return fail(403, "bad_origin");
       const viewer = await viewerOf(db(), request, rootEmail());
       return viewer ? handler(viewer.email, request, params) : fail(401, "signed_out");
     };

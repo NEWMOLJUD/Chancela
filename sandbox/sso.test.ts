@@ -257,7 +257,7 @@ export default function (tests: Tests) {
     const config = { ok: true as const, clientId: CLIENT_ID, clientSecret: "secret", rootEmail: ROOT };
 
     const answer = await finishGoogle(
-      new Request("https://chancela.example.org/auth/google/callback?code=c&state=state", { headers: { Cookie: "__Host-chancela_oauth=state.nonce.verifier" } }), config, db, http,
+      new Request("https://chancela.example.org/auth/google/callback?code=c&state=state", { headers: { Cookie: "__Host-chancela_oauth=state.nonce.verifier" } }), config, "https://chancela.example.org", db, http,
     );
     assert.equal([answer.status, answer.headers.get("Location")], [302, "/"]);
     const lines = answer.headers.getSetCookie();

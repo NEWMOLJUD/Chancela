@@ -32,12 +32,14 @@ export const REQUEST_HEADER = "X-Chancela-Request";
  * True when a data-changing call comes from Chancela's own pages: it carries
  * our header (which a foreign site cannot add without the browser asking
  * first), and the browser's own report of where it comes from, when present,
- * is this same site.
+ * is this same site. `publicOrigin` is the address people open Chancela at,
+ * when the installation sets one: the browser reports that address, while the
+ * request arrives at another.
  */
-export function isOwnRequest(request: Request): boolean {
+export function isOwnRequest(request: Request, publicOrigin: string | null = null): boolean {
   if (request.headers.get(REQUEST_HEADER) !== "1") return false;
   const origin = request.headers.get("Origin");
-  if (origin !== null && origin !== new URL(request.url).origin) return false;
+  if (origin !== null && origin !== new URL(request.url).origin && origin !== publicOrigin) return false;
   const site = request.headers.get("Sec-Fetch-Site");
   return site === null || site === "same-origin" || site === "none";
 }

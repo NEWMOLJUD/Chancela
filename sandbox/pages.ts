@@ -1,4 +1,4 @@
-import { AUTH_TYPE, FIRST_ROOT_EMAIL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, type Config, type ConfigProblem } from "./config.ts";
+import { AUTH_TYPE, FIRST_ROOT_EMAIL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, PUBLIC_ORIGIN, type Config, type ConfigProblem } from "./config.ts";
 import { SCOPES, type LoginError } from "./google.ts";
 import { embed, escape, page } from "./html.ts";
 import { TEXTS, type Language, type Translate } from "./i18n.ts";
@@ -14,7 +14,7 @@ type Frame = { language: Language; t: Translate; path: string };
 
 const LOGIN_ERRORS: LoginError[] = ["config", "state", "google", "unverified", "no_access", "account_mismatch"];
 
-const SETTING_SLUGS = { [AUTH_TYPE]: "auth_type", [GOOGLE_CLIENT_ID]: "client_id", [GOOGLE_CLIENT_SECRET]: "client_secret", [FIRST_ROOT_EMAIL]: "root_email" } as const;
+const SETTING_SLUGS = { [AUTH_TYPE]: "auth_type", [GOOGLE_CLIENT_ID]: "client_id", [GOOGLE_CLIENT_SECRET]: "client_secret", [FIRST_ROOT_EMAIL]: "root_email", [PUBLIC_ORIGIN]: "public_origin" } as const;
 
 /**
  * What the administrator needs to finish the setup, as plain selectable text:
@@ -25,7 +25,7 @@ const SETTING_SLUGS = { [AUTH_TYPE]: "auth_type", [GOOGLE_CLIENT_ID]: "client_id
 function setupGuide(t: Translate, problems: ConfigProblem[], callback: string): string {
   const settings = problems.map((item) => {
     const slug = SETTING_SLUGS[item.name as keyof typeof SETTING_SLUGS];
-    const what = item.problem === "invalid" && (slug === "auth_type" || slug === "root_email") ? t(`login.config.invalid.${slug}`) : t("login.config.missing");
+    const what = item.problem === "invalid" && (slug === "auth_type" || slug === "root_email" || slug === "public_origin") ? t(`login.config.invalid.${slug}`) : t("login.config.missing");
     return `<li><code>${escape(item.name)}</code> ${escape(what)}${slug ? `<span class="detail">${escape(t(`login.config.help.${slug}`))}</span>` : ""}</li>`;
   });
   return `<div class="notice warn setup" role="alert"><strong>${escape(t("login.config_title"))}</strong>
